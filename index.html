@@ -1102,10 +1102,12 @@
     // -----------------------------
     // Player & Hats (attached to active scene)
     // -----------------------------
-    const player = makeCharacter(0x6ab04c, 0xf7d6b5, 'round');
+    const player = new THREE.Group();
+    const playerVisual = makeCharacter(0x6ab04c, 0xf7d6b5, 'round');
+    player.add(playerVisual);
     const hatGroup = new THREE.Group();
     hatGroup.position.set(0, 1.54, 0);
-    player.add(hatGroup);
+    playerVisual.add(hatGroup);
 
     function applyHat() {
       hatGroup.clear();
@@ -1504,7 +1506,7 @@
         }
       }
 
-      // Gravity & Jump
+      // Gravity & Jump (keep player.position.y stable while walking)
       const groundY = state.scene === 'house' ? 0 : 0.12;
       if (!onGround || player.position.y > groundY) {
         vy -= 18 * dt;
@@ -1514,8 +1516,14 @@
           vy = 0;
           onGround = true;
         }
-      } else if (mag > 0.1) {
-        player.position.y = groundY + Math.abs(Math.sin(now * 0.012)) * 0.12;
+        playerVisual.position.y = 0;
+      } else {
+        player.position.y = groundY;
+        if (mag > 0.1 && fishPhase === 'idle') {
+          playerVisual.position.y = Math.abs(Math.sin(now * 0.012)) * 0.1;
+        } else {
+          playerVisual.position.y = 0;
+        }
       }
 
       // Save island coords periodically
@@ -1590,11 +1598,13 @@
         hint.classList.remove('show');
       }
 
-      // Camera Follow
+      // Camera Follow (frame-rate independent smooth damping, locked target Y)
       const camOffsetY = state.scene === 'house' ? 5.6 : 7.8;
       const camOffsetZ = state.scene === 'house' ? 6.8 : 9.8;
-      camera.position.lerp(new THREE.Vector3(player.position.x, player.position.y + camOffsetY, player.position.z + camOffsetZ), 0.1);
-      camera.lookAt(player.position.x, player.position.y + 0.8, player.position.z);
+      const smooth = 1 - Math.exp(-10 * dt);
+      const targetPos = new THREE.Vector3(player.position.x, groundY + camOffsetY, player.position.z + camOffsetZ);
+      camera.position.lerp(targetPos, smooth);
+      camera.lookAt(player.position.x, groundY + 0.8, player.position.z);
 
       renderer.render(state.scene === 'house' ? houseScene : islandScene, camera);
     }

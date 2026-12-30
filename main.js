@@ -6,6 +6,7 @@ import {
 import { createIslandScene } from './scenes/scene-island.js';
 import { createHouseScene } from './scenes/scene-house.js';
 import { createCaveScene } from './scenes/scene-cave.js';
+import { createSkyScene } from './scenes/scene-sky.js';
 
 const $ = (id) => document.getElementById(id);
 const state = loadState();
@@ -92,18 +93,18 @@ function updateUI() {
   $('btn-time').textContent = ['☀️', '🌅', '🌙'][state.timeMode % 3];
   $('btn-weather').textContent = state.weather === 'rain' ? '🌧️' : '🌤️';
   $('btn-sound').textContent = state.muted ? '🔇' : '🔊';
-  $('btn-fly').classList.toggle('unlocked', state.equippedWing !== 'none' && state.scene === 'island');
+  $('btn-fly').classList.toggle('unlocked', state.equippedWing !== 'none' && (state.scene === 'island' || state.scene === 'sky'));
 }
 
 // 場景切換
-const registry = { island: createIslandScene, house: createHouseScene, cave: createCaveScene };
+const registry = { island: createIslandScene, house: createHouseScene, cave: createCaveScene, sky: createSkyScene };
 let activeScene = null;
 let transitioning = false;
 
 async function switchScene(targetId, spawnPos, label = '切換場景中...') {
   if (transitioning) return;
   transitioning = true;
-  if (targetId !== 'island' && isFlying) stopFlying(false);
+  if (targetId !== 'island' && targetId !== 'sky' && isFlying) stopFlying(false);
   $('fade-overlay').classList.add('show');
   await new Promise(r => setTimeout(r, 260));
 
@@ -243,7 +244,7 @@ joyTouchArea.addEventListener('pointerup', resetJoy); joyTouchArea.addEventListe
 
 let vy = 0, onGround = true, isFlying = false, holdAscend = false, holdDescend = false;
 function startFlying() {
-  if (state.scene !== 'island' || state.equippedWing === 'none') return;
+  if ((state.scene !== 'island' && state.scene !== 'sky') || state.equippedWing === 'none') return;
   isFlying = true; onGround = false; vy = 0;
   $('btn-fly').classList.add('flying'); $('btn-fly').textContent = '降';
   $('btn-jump').style.display = 'none'; $('fly-alt-stack').classList.add('show'); $('flight-badge').classList.add('show');

@@ -628,6 +628,8 @@
       ecoMode: false,
       questDuckDone: false,
       questBunnyDone: false,
+      questPenguinDone: false,
+      questDinoDone: false,
       ownedHats: ['none'],
       equippedHat: 'none',
       ownedWings: ['none'],
@@ -899,7 +901,7 @@
     renderer.shadowMap.type = THREE.BasicShadowMap;
     $('app').appendChild(renderer.domElement);
 
-    const camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 0.1, 160);
+    const camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 0.1, 240);
 
     // Scenes
     const islandScene = new THREE.Scene();
@@ -919,10 +921,10 @@
     islandSun.position.set(16, 26, 12);
     islandSun.castShadow = true;
     islandSun.shadow.mapSize.set(512, 512);
-    islandSun.shadow.camera.left = -28;
-    islandSun.shadow.camera.right = 28;
-    islandSun.shadow.camera.top = 28;
-    islandSun.shadow.camera.bottom = -28;
+    islandSun.shadow.camera.left = -52;
+    islandSun.shadow.camera.right = 52;
+    islandSun.shadow.camera.top = 52;
+    islandSun.shadow.camera.bottom = -52;
     islandScene.add(islandSun);
 
     // Lights for House Interior
@@ -968,7 +970,7 @@
       }
       const tex = new THREE.CanvasTexture(c);
       tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
-      tex.repeat.set(6, 6);
+      tex.repeat.set(12, 12);
       tex.colorSpace = THREE.SRGBColorSpace;
       return tex;
     }
@@ -988,6 +990,190 @@
     const woodTex = makeWoodTexture();
     const grassTex = makeGrassTexture();
     const glowTex = makeGlowTexture();
+
+    // Shared 256x256 felt/fur micro-grain bumpMap (single texture reused across all NPCs & trees)
+    function makeFeltBumpMap() {
+      const c = document.createElement('canvas');
+      c.width = 256; c.height = 256;
+      const ctx = c.getContext('2d');
+      ctx.fillStyle = '#808080';
+      ctx.fillRect(0, 0, 256, 256);
+      for (let i = 0; i < 1800; i++) {
+        const x = Math.random() * 256;
+        const y = Math.random() * 256;
+        const v = 105 + Math.floor(Math.random() * 48);
+        ctx.fillStyle = `rgb(${v},${v},${v})`;
+        ctx.fillRect(x, y, 2, 3);
+      }
+      ctx.strokeStyle = 'rgba(205,205,205,0.22)';
+      ctx.lineWidth = 1.2;
+      for (let i = 0; i < 320; i++) {
+        const x = Math.random() * 256;
+        const y = Math.random() * 256;
+        ctx.beginPath();
+        ctx.arc(x, y, 4 + Math.random() * 5, 0.2, 1.3);
+        ctx.stroke();
+      }
+      const tex = new THREE.CanvasTexture(c);
+      tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+      return tex;
+    }
+    const feltBumpTex = makeFeltBumpMap();
+
+    // Build smooth 512x512 painted character skin texture (eyes, highlights, blush, fur strokes, belly)
+    function makeCreatureTexture(kind) {
+      const c = document.createElement('canvas');
+      c.width = 512; c.height = 512;
+      const ctx = c.getContext('2d');
+
+      const palettes = {
+        duck:    { base: '#ffe169', belly: '#fff6cc', stroke: '#f2c14e', blush: '#ff8fab' },
+        bunny:   { base: '#fff1e6', belly: '#ffffff', stroke: '#ebd3c3', blush: '#ff9ebb' },
+        fox:     { base: '#e87a48', belly: '#fff6ee', stroke: '#cf5d2e', blush: '#ff8fa3' },
+        penguin: { base: '#3d5a80', belly: '#f4f8fc', stroke: '#2c4361', blush: '#ff99b8' },
+        dino:    { base: '#6bc48d', belly: '#f4f2b8', stroke: '#4da36f', blush: '#ff99ad' }
+      };
+      const pal = palettes[kind] || palettes.duck;
+
+      // Base fill
+      ctx.fillStyle = pal.base;
+      ctx.fillRect(0, 0, 512, 512);
+
+      // Soft bottom-to-top AO shading
+      const ao = ctx.createLinearGradient(0, 0, 0, 512);
+      ao.addColorStop(0, 'rgba(255,255,255,0.14)');
+      ao.addColorStop(0.55, 'rgba(255,255,255,0)');
+      ao.addColorStop(1, 'rgba(40,30,25,0.18)');
+      ctx.fillStyle = ao;
+      ctx.fillRect(0, 0, 512, 512);
+
+      // Subtle short felt/fur strokes across body
+      ctx.strokeStyle = pal.stroke;
+      ctx.globalAlpha = 0.25;
+      ctx.lineWidth = 2.2;
+      for (let i = 0; i < 240; i++) {
+        const sx = (i * 47) % 512;
+        const sy = (i * 83) % 420 + 40;
+        ctx.beginPath();
+        ctx.arc(sx, sy, 6, 0.3, 1.4);
+        ctx.stroke();
+      }
+      ctx.globalAlpha = 1;
+
+      // Front center on Three.js SphereGeometry UV is u = 0.25 (x = 128) or rotated -PI/2 -> x = 256
+      // We rotate mesh.rotation.y = -Math.PI/2 so center front faces +Z at u = 0.5 (x = 256)!
+      const cx = 256;
+
+      // Smooth painted face/belly markings (ZERO jagged 3D overlap!)
+      ctx.fillStyle = pal.belly;
+      if (kind === 'fox') {
+        // Soft curved white cheeks + belly
+        ctx.beginPath();
+        ctx.ellipse(cx, 330, 88, 108, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.beginPath();
+        ctx.ellipse(cx - 48, 250, 56, 42, -0.18, 0, Math.PI * 2);
+        ctx.ellipse(cx + 48, 250, 56, 42, 0.18, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (kind === 'penguin') {
+        // Heart-shaped face + round belly
+        ctx.beginPath();
+        ctx.ellipse(cx, 340, 86, 112, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.beginPath();
+        ctx.arc(cx - 32, 232, 42, 0, Math.PI * 2);
+        ctx.arc(cx + 32, 232, 42, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (kind === 'dino') {
+        ctx.beginPath();
+        ctx.ellipse(cx, 345, 72, 92, 0, 0, Math.PI * 2);
+        ctx.fill();
+        // Cute darker spots on back
+        ctx.fillStyle = '#479465';
+        [[95, 220, 14], [415, 235, 16], [70, 300, 11], [440, 310, 12]].forEach(([dx, dy, dr]) => {
+          ctx.beginPath();
+          ctx.arc(dx, dy, dr, 0, Math.PI * 2);
+          ctx.fill();
+        });
+      } else {
+        // Soft subtle belly patch for duck & bunny
+        ctx.beginPath();
+        ctx.ellipse(cx, 355, 76, 86, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Soft painted rosy cheeks
+      ctx.fillStyle = pal.blush;
+      ctx.globalAlpha = 0.62;
+      ctx.beginPath();
+      ctx.ellipse(cx - 56, 256, 20, 12, 0, 0, Math.PI * 2);
+      ctx.ellipse(cx + 56, 256, 20, 12, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.globalAlpha = 1;
+
+      // Painted-on glossy eyes (100% flush with surface, never bulging!)
+      const eyeY = 228;
+      const eyeOffset = 34;
+      [-eyeOffset, eyeOffset].forEach(ox => {
+        const ex = cx + ox;
+        ctx.fillStyle = '#241b15';
+        ctx.beginPath();
+        ctx.ellipse(ex, eyeY, 13, 15, 0, 0, Math.PI * 2);
+        ctx.fill();
+        // Upper white sparkle
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.arc(ex - 4, eyeY - 5, 4.5, 0, Math.PI * 2);
+        ctx.fill();
+        // Lower tiny twinkle
+        ctx.beginPath();
+        ctx.arc(ex + 4, eyeY + 5, 2.2, 0, Math.PI * 2);
+        ctx.fill();
+      });
+
+      // Tiny cute painted smile / mouth (for bunny, fox, dino)
+      if (kind === 'bunny' || kind === 'fox' || kind === 'dino') {
+        ctx.strokeStyle = '#3b2b22';
+        ctx.lineWidth = 3.5;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.arc(cx - 8, 258, 8, 0.15, Math.PI - 0.15);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(cx + 8, 258, 8, 0.15, Math.PI - 0.15);
+        ctx.stroke();
+      }
+
+      const tex = new THREE.CanvasTexture(c);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      return tex;
+    }
+
+    // Shared leaf/foliage texture for natural-looking apple & conifer trees
+    function makeFoliageTexture(baseHex, dotHex) {
+      const c = document.createElement('canvas');
+      c.width = 128; c.height = 128;
+      const ctx = c.getContext('2d');
+      ctx.fillStyle = baseHex;
+      ctx.fillRect(0, 0, 128, 128);
+      ctx.fillStyle = dotHex;
+      for (let i = 0; i < 160; i++) {
+        ctx.beginPath();
+        ctx.arc((i * 37) % 128, (i * 53) % 128, 3 + (i % 4), 0, Math.PI * 2);
+        ctx.fill();
+      }
+      const tex = new THREE.CanvasTexture(c);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+      return tex;
+    }
+    const appleLeafTex = makeFoliageTexture('#5f9c4b', '#77b85e');
+    const pineLeafTex = makeFoliageTexture('#2f6647', '#42805b');
+    const barkTex = makeWoodTexture();
+    const sharedAppleLeafMat = new THREE.MeshStandardMaterial({ map: appleLeafTex, bumpMap: feltBumpTex, bumpScale: 0.04, roughness: 0.88, metalness: 0 });
+    const sharedPineLeafMat = new THREE.MeshStandardMaterial({ map: pineLeafTex, bumpMap: feltBumpTex, bumpScale: 0.04, roughness: 0.9, metalness: 0 });
+    const sharedBarkMat = new THREE.MeshStandardMaterial({ map: barkTex, roughness: 0.92, metalness: 0 });
+
     const glowSprites = [];
     // F-04: Soft radial contact shadow texture
     function makeShadowTexture() {
@@ -1027,7 +1213,7 @@
       skyTex.needsUpdate = true;
     }
     const skyDome = new THREE.Mesh(
-      new THREE.SphereGeometry(95, 16, 12),
+      new THREE.SphereGeometry(165, 16, 12),
       new THREE.MeshBasicMaterial({ map: skyTex, side: THREE.BackSide, fog: false, depthWrite: false })
     );
     islandScene.add(skyDome);
@@ -1039,7 +1225,7 @@
     for (let i = 0; i < starCount; i++) {
       const theta = Math.random() * Math.PI * 2;
       const phi = Math.random() * Math.PI * 0.42;
-      const r = 82;
+      const r = 148;
       starPos[i * 3] = r * Math.sin(phi) * Math.cos(theta);
       starPos[i * 3 + 1] = r * Math.cos(phi);
       starPos[i * 3 + 2] = r * Math.sin(phi) * Math.sin(theta);
@@ -1098,7 +1284,7 @@
     // -----------------------------
     // Build Island World (Expanded radius 23)
     // -----------------------------
-    const ISLAND_RADIUS = 23;
+    const ISLAND_RADIUS = 46;
     const colliders = []; // { x, z, r }
     const trees = []; // { x, z, group, cooldown, fruitMeshes }
     const pickups = []; // { type, mesh, collected, respawn }
@@ -1107,7 +1293,7 @@
 
     // Ocean
     const ocean = new THREE.Mesh(
-      new THREE.CircleGeometry(75, 40),
+      new THREE.CircleGeometry(140, 48),
       new THREE.MeshLambertMaterial({ color: 0x48b2d8, flatShading: true })
     );
     ocean.rotation.x = -Math.PI / 2;
@@ -1131,7 +1317,7 @@
 
     const seaRockGeo = new THREE.DodecahedronGeometry(1.4, 0);
     const seaRockMat = mat(0x7c8f99);
-    const seaRockCoords = [[-29, -12, 1.3], [31, -8, 1.6], [-24, 24, 1.1], [27, 21, 1.4], [0, -32, 1.8]];
+    const seaRockCoords = [[-56, -24, 2.0], [58, -16, 2.3], [-48, 44, 1.7], [52, 40, 2.1], [0, -58, 2.6], [-38, -44, 1.9], [42, -46, 2.2]];
     const seaRockInst = new THREE.InstancedMesh(seaRockGeo, seaRockMat, seaRockCoords.length);
     const tmpM = new THREE.Object3D();
     seaRockCoords.forEach(([rx, rz, rs], i) => {
@@ -1165,7 +1351,7 @@
     // Stepping Stones Path
     const stonePositions = [
       [0, 1.2], [0, 3.0], [0, 4.8], [0, 6.8], [0, 8.8], [0, 10.8],
-      [0, 12.8], [0, 14.8], [0, 16.8], [0, 18.8],
+      [0, 12.8], [0, 15.8], [0, 18.8], [0, 21.8], [0, 24.8], [0, 27.8], [0, 30.8], [0, 33.8], [0, 36.8], [0, 39.8], [0, 42.2],
       [2, 2.5], [4.2, 2.3], [6.4, 2.0], [8.5, 1.6]
     ];
     stonePositions.forEach(([x, z]) => {
@@ -1266,9 +1452,9 @@
     const bollardR = bollardL.clone();
     bollardR.position.x = 1.1;
     pier.add(bollardL, bollardR);
-    pier.position.set(0, 0, 20.0);
+    pier.position.set(0, 0, 43.0);
     islandScene.add(pier);
-    const PIER_FISH_POS = { x: 0, z: 27.6 };
+    const PIER_FISH_POS = { x: 0, z: 50.6 };
     // F-07: Picnic Blanket & Instanced Fence Posts
     const picnicMat = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.05, 2.2), mat(0xffccd5));
     picnicMat.position.set(-6.5, 0.14, 7.5);
@@ -1305,38 +1491,85 @@
       islandScene.add(g);
     });
 
-    // Trees (Apple & regular)
+    // Trees: Natural Layered Conifers (pine) & Rounded Multi-cluster Apple Trees
     const treeCoords = [
+      // Inner cozy ring
       [-9, -6, true], [-14, -1, true], [-11, 6, false], [-8, 12, true],
-      [-15, 10, false], [-6, -12, true], [5, -11, true], [12, -10, false],
-      [15, 5, true], [13, 12, true], [7, 13, false], [-13, -10, false],
-      [2, -14, true], [16, -4, false]
+      [-6, -12, true], [5, -11, true], [12, -10, false], [15, 5, true],
+      [13, 12, true], [7, 13, false], [2, -14, true], [16, -4, false],
+      // Expanded outer groves (4x island!)
+      [-24, -18, true], [-30, -8, false], [-28, 6, true], [-22, 18, false],
+      [-18, 28, true], [-10, 32, false], [-34, 16, false], [-36, -4, true],
+      [-20, -28, false], [-8, -32, true], [6, -30, false], [18, -28, true],
+      [26, -20, false], [32, -8, true], [35, 6, false], [28, 18, true],
+      [22, 28, false], [14, 34, true], [26, 2, false], [-18, -16, true],
+      [-26, -26, false], [24, -30, false], [34, 22, false], [-30, 26, true],
+      [10, -22, true], [-14, 20, true]
     ];
     treeCoords.forEach(([x, z, hasFruit]) => {
       const tg = new THREE.Group();
-      const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.45, 1.9, 7), mat(0x9c6644));
-      trunk.position.y = 0.95;
-      trunk.castShadow = true;
-      tg.add(trunk);
-
-      const foliage = new THREE.Mesh(new THREE.DodecahedronGeometry(1.65, 0), mat(hasFruit ? 0x6abf69 : 0x52a85b));
-      foliage.position.y = 2.65;
-      foliage.castShadow = true;
-      tg.add(foliage);
-
       const fruitMeshes = [];
+      let foliage;
+
       if (hasFruit) {
-        [[0.75, 2.4, 1.0], [-0.8, 2.8, 0.9], [0.1, 2.1, -1.1]].forEach(([fx, fy, fz]) => {
-          const apple = new THREE.Mesh(new THREE.SphereGeometry(0.24, 8, 8), mat(0xe63946));
+        // Apple tree: sturdy flared trunk + 2 subtle branches + natural 4-cluster rounded crown
+        const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.52, 2.2, 8), sharedBarkMat);
+        trunk.position.y = 1.1;
+        trunk.castShadow = true;
+        tg.add(trunk);
+
+        foliage = new THREE.Group();
+        foliage.position.y = 2.7;
+        const cMain = new THREE.Mesh(new THREE.SphereGeometry(1.55, 16, 12), sharedAppleLeafMat);
+        cMain.scale.set(1.12, 0.88, 1.08);
+        cMain.position.set(0, 0.35, 0);
+        const cL = new THREE.Mesh(new THREE.SphereGeometry(1.05, 14, 10), sharedAppleLeafMat);
+        cL.position.set(-1.05, -0.05, 0.25);
+        const cR = new THREE.Mesh(new THREE.SphereGeometry(1.08, 14, 10), sharedAppleLeafMat);
+        cR.position.set(1.0, 0.05, -0.2);
+        const cTop = new THREE.Mesh(new THREE.SphereGeometry(0.95, 14, 10), sharedAppleLeafMat);
+        cTop.position.set(0.1, 1.05, 0.15);
+        [cMain, cL, cR, cTop].forEach(m => { m.castShadow = true; foliage.add(m); });
+        tg.add(foliage);
+
+        // Hanging glossy red apples
+        const appleMat = new THREE.MeshStandardMaterial({ color: 0xe63946, roughness: 0.35, metalness: 0.05 });
+        [[0.95, 2.55, 1.15], [-0.95, 2.75, 0.98], [0.15, 2.25, -1.25], [0.35, 3.35, 0.95]].forEach(([fx, fy, fz]) => {
+          const apple = new THREE.Mesh(new THREE.SphereGeometry(0.24, 10, 10), appleMat);
           apple.position.set(fx, fy, fz);
           tg.add(apple);
           fruitMeshes.push(apple);
         });
+      } else {
+        // Conifer / Pine tree: tall slender trunk + 4 tiered natural cones
+        const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.38, 1.9, 7), sharedBarkMat);
+        trunk.position.y = 0.95;
+        trunk.castShadow = true;
+        tg.add(trunk);
+
+        foliage = new THREE.Group();
+        foliage.position.y = 1.65;
+        const tiers = [
+          [1.85, 1.8, 0.7],
+          [1.48, 1.65, 1.75],
+          [1.1, 1.45, 2.7],
+          [0.72, 1.25, 3.55]
+        ];
+        tiers.forEach(([r, h, ty]) => {
+          const cone = new THREE.Mesh(new THREE.ConeGeometry(r, h, 10), sharedPineLeafMat);
+          cone.position.y = ty;
+          cone.castShadow = true;
+          foliage.add(cone);
+        });
+        tg.add(foliage);
       }
+
       tg.position.set(x, 0.12, z);
       islandScene.add(tg);
-      colliders.push({ x, z, r: 0.72 });
-      const ts = makeContactShadow(1.35); ts.position.set(x, 0.14, z); islandScene.add(ts);
+      colliders.push({ x, z, r: 0.78 });
+      const ts = makeContactShadow(hasFruit ? 1.55 : 1.35);
+      ts.position.set(x, 0.14, z);
+      islandScene.add(ts);
       trees.push({ x, z, group: tg, foliage, hasFruit, fruitMeshes, cooldown: 0, phase: Math.random() * Math.PI * 2 });
     });
 
@@ -1345,9 +1578,9 @@
     const flowerGeo = new THREE.DodecahedronGeometry(0.19, 0);
     const flowerMat = new THREE.MeshLambertMaterial({ flatShading: true });
     const flowerTransforms = [];
-    for (let i = 0; i < 60; i++) {
+    for (let i = 0; i < 120; i++) {
       const ang = (i / 60) * Math.PI * 2 + (Math.random() - 0.5) * 0.2;
-      const rad = 5 + Math.random() * 14.5;
+      const rad = 6 + Math.random() * 34.0;
       const fx = Math.cos(ang) * rad;
       const fz = Math.sin(ang) * rad;
       if (Math.hypot(fx, fz + 2.5) < 4.5 || Math.hypot(fx - 10.5, fz + 0.5) < 3.5) continue;
@@ -1387,13 +1620,15 @@
 
     // Pickups (Shells & Star Fragments)
     const pickupDefs = [
-      { type: 'shell', x: -16, z: 14 }, { type: 'shell', x: -11, z: 18 },
-      { type: 'shell', x: 9, z: 19 }, { type: 'shell', x: 18, z: 11 },
+      { type: 'shell', x: -16, z: 14 }, { type: 'shell', x: -24, z: 32 },
+      { type: 'shell', x: 18, z: 36 }, { type: 'shell', x: 34, z: 18 },
+      { type: 'shell', x: -36, z: 12 }, { type: 'shell', x: 28, z: -26 },
       { type: 'star', x: -5, z: -8 }, { type: 'star', x: 6, z: 6 },
-      { type: 'star', x: -12, z: 2 },
-      { type: 'star', x: 0, z: 8, y: 6.5 },
-      { type: 'star', x: 10, z: -6, y: 8.5 },
-      { type: 'star', x: -11, z: -9, y: 7.5 }
+      { type: 'star', x: -18, z: -12 }, { type: 'star', x: 20, z: -10 },
+      { type: 'star', x: 0, z: 16, y: 6.5 },
+      { type: 'star', x: 18, z: -14, y: 8.5 },
+      { type: 'star', x: -22, z: -16, y: 7.5 },
+      { type: 'star', x: -14, z: 24, y: 9.0 }
     ];
     pickupDefs.forEach(p => {
       const mesh = p.type === 'shell'
@@ -1455,19 +1690,116 @@
       return g;
     }
 
-    // NPCs
+    // Build smooth painted-eye creature mesh (zero bulging eyes, zero z-fighting)
+    function makeCreature(kind) {
+      const g = new THREE.Group();
+      const bodyGeo = new THREE.SphereGeometry(0.68, 32, 24);
+      const pos = bodyGeo.attributes.position;
+      for (let i = 0; i < pos.count; i++) {
+        let x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
+        if (y < 0) {
+          y *= 0.65;
+          const w = 1 + Math.abs(y) * 0.22;
+          x *= w; z *= w;
+        } else {
+          const t = 1 - y * 0.14;
+          x *= t; z *= t;
+        }
+        pos.setXYZ(i, x, y + 0.56, z);
+      }
+      bodyGeo.computeVertexNormals();
+      const bodyMat = new THREE.MeshStandardMaterial({
+        map: makeCreatureTexture(kind),
+        bumpMap: feltBumpTex,
+        bumpScale: 0.025,
+        roughness: 0.84,
+        metalness: 0.02
+      });
+      const body = new THREE.Mesh(bodyGeo, bodyMat);
+      body.rotation.y = -Math.PI / 2; // align canvas x=256 to +Z front
+      body.castShadow = true;
+      g.add(body);
+
+      if (kind === 'duck') {
+        const beak = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.1, 0.24), mat(0xf77f00));
+        beak.position.set(0, 0.58, 0.68);
+        const wL = new THREE.Mesh(new THREE.SphereGeometry(0.18, 10, 8), mat(0xffe169));
+        wL.scale.set(0.55, 0.9, 1.1); wL.position.set(-0.62, 0.55, 0);
+        const wR = wL.clone(); wR.position.x = 0.62;
+        g.add(beak, wL, wR);
+      } else if (kind === 'bunny') {
+        [-0.22, 0.22].forEach(ex => {
+          const ear = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.12, 0.62, 10), mat(0xfff1e6));
+          ear.position.set(ex, 1.25, -0.05);
+          ear.rotation.x = -0.12;
+          g.add(ear);
+        });
+        const tail = new THREE.Mesh(new THREE.SphereGeometry(0.17, 10, 10), mat(0xffffff));
+        tail.position.set(0, 0.36, -0.68);
+        g.add(tail);
+      } else if (kind === 'fox') {
+        [-0.28, 0.28].forEach(ex => {
+          const ear = new THREE.Mesh(new THREE.ConeGeometry(0.18, 0.44, 6), mat(0xe87a48));
+          ear.position.set(ex, 1.18, -0.02);
+          ear.rotation.z = ex < 0 ? 0.18 : -0.18;
+          g.add(ear);
+        });
+        const tail = new THREE.Mesh(new THREE.SphereGeometry(0.24, 12, 10), mat(0xe87a48));
+        tail.scale.set(0.85, 0.85, 1.5);
+        tail.position.set(0, 0.38, -0.78);
+        g.add(tail);
+        const tip = new THREE.Mesh(new THREE.SphereGeometry(0.14, 10, 8), mat(0xfff6ee));
+        tip.position.set(0, 0.4, -1.06);
+        g.add(tip);
+      } else if (kind === 'penguin') {
+        const beak = new THREE.Mesh(new THREE.ConeGeometry(0.12, 0.22, 8), mat(0xf4a261));
+        beak.rotation.x = Math.PI / 2;
+        beak.position.set(0, 0.6, 0.72);
+        const fL = new THREE.Mesh(new THREE.SphereGeometry(0.2, 10, 8), mat(0x3d5a80));
+        fL.scale.set(0.42, 1.0, 1.1); fL.position.set(-0.64, 0.52, 0); fL.rotation.z = 0.25;
+        const fR = fL.clone(); fR.position.x = 0.64; fR.rotation.z = -0.25;
+        g.add(beak, fL, fR);
+      } else if (kind === 'dino') {
+        for (let i = 0; i < 4; i++) {
+          const sp = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.22, 6), mat(0xf6d55c));
+          sp.position.set(0, 1.1 - i * 0.22, -0.25 - i * 0.17);
+          sp.rotation.x = -0.7;
+          g.add(sp);
+        }
+        const tail = new THREE.Mesh(new THREE.ConeGeometry(0.24, 0.65, 8), mat(0x6bc48d));
+        tail.rotation.x = -Math.PI / 2 + 0.2;
+        tail.position.set(0, 0.36, -0.82);
+        g.add(tail);
+      }
+      return g;
+    }
+
+    // 5 Cute Animal NPCs (all wander freely around their cozy homes!)
     const npcDefs = [
-      { id: 'duck', name: '小黃鴨 呱呱', x: -3.6, z: 5.2, body: 0x72efdd, head: 0xffe66d, ear: 'duck' },
-      { id: 'bunny', name: '奶油兔 露露', x: 5.2, z: -2.0, body: 0xffb5a7, head: 0xfff1e6, ear: 'bunny' },
-      { id: 'fox', name: '小狐狸 鈴鈴（店主）', x: 10.5, z: 1.6, body: 0xe76f51, head: 0xf4a261, ear: 'fox' }
+      { id: 'duck', name: '小黃鴨 呱呱', x: -4.2, z: 6.2, wanderR: 9.0, canWander: true },
+      { id: 'bunny', name: '奶油兔 露露', x: 6.8, z: -2.2, wanderR: 11.0, canWander: true },
+      { id: 'fox', name: '小狐狸 鈴鈴（店主）', x: 10.5, z: 1.8, wanderR: 1.6, canWander: false },
+      { id: 'penguin', name: '胖企鵝 企鵝', x: -12.0, z: 22.0, wanderR: 12.0, canWander: true },
+      { id: 'dino', name: '小恐龍 咚咚', x: 16.5, z: -14.0, wanderR: 13.0, canWander: true }
     ];
     npcDefs.forEach(n => {
-      const g = makeCharacter(n.body, n.head, n.ear);
+      const g = makeCreature(n.id);
       g.position.set(n.x, 0.12, n.z);
       islandScene.add(g);
-      npcs.push({ ...n, group: g, phase: Math.random() * Math.PI * 2 });
-      const ns = makeContactShadow(0.62); ns.position.set(n.x, 0.14, n.z); islandScene.add(ns);
-      colliders.push({ x: n.x, z: n.z, r: 0.65 });
+      const ns = makeContactShadow(0.68);
+      ns.position.set(n.x, 0.14, n.z);
+      islandScene.add(ns);
+      npcs.push({
+        ...n,
+        group: g,
+        shadow: ns,
+        homeX: n.x,
+        homeZ: n.z,
+        targetX: n.x,
+        targetZ: n.z,
+        waitTimer: 1 + Math.random() * 2.5,
+        phase: Math.random() * Math.PI * 2
+      });
     });
 
     // Rain Particles
@@ -1475,9 +1807,9 @@
     const rainGeo = new THREE.BufferGeometry();
     const rainPos = new Float32Array(rainCount * 3);
     for (let i = 0; i < rainCount; i++) {
-      rainPos[i * 3] = (Math.random() - 0.5) * 44;
-      rainPos[i * 3 + 1] = Math.random() * 18;
-      rainPos[i * 3 + 2] = (Math.random() - 0.5) * 44;
+      rainPos[i * 3] = (Math.random() - 0.5) * 90;
+      rainPos[i * 3 + 1] = Math.random() * 20;
+      rainPos[i * 3 + 2] = (Math.random() - 0.5) * 90;
     }
     rainGeo.setAttribute('position', new THREE.BufferAttribute(rainPos, 3));
     const rainMat = new THREE.PointsMaterial({ color: 0xcceeff, size: 0.22, transparent: true, opacity: 0.75 });
@@ -1560,15 +1892,65 @@
     // Player & Hats (attached to active scene)
     // -----------------------------
     const player = new THREE.Group();
-    const playerVisual = makeCharacter(0x6ab04c, 0xf7d6b5, 'round');
+    function makeSlimeHero() {
+      const sg = new THREE.Group();
+      const sGeo = new THREE.SphereGeometry(0.68, 28, 20);
+      const sPos = sGeo.attributes.position;
+      for (let i = 0; i < sPos.count; i++) {
+        let x = sPos.getX(i), y = sPos.getY(i), z = sPos.getZ(i);
+        if (y < 0) {
+          y *= 0.52;
+          const w = 1 + Math.abs(y) * 0.28;
+          x *= w; z *= w;
+        } else {
+          const t = 1 - y * 0.22;
+          x *= t; z *= t;
+        }
+        sPos.setXYZ(i, x, y + 0.44, z);
+      }
+      sGeo.computeVertexNormals();
+      const sMat = new THREE.MeshStandardMaterial({
+        color: 0x6de3b8,
+        roughness: 0.18,
+        metalness: 0.05,
+        transparent: true,
+        opacity: 0.88
+      });
+      const body = new THREE.Mesh(sGeo, sMat);
+      body.castShadow = true;
+      sg.add(body);
+      const core = new THREE.Mesh(
+        new THREE.SphereGeometry(0.22, 12, 12),
+        new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.45 })
+      );
+      core.position.set(0, 0.46, 0);
+      sg.add(core);
+      // Flush cute face decal on slime front
+      const eyeMat = new THREE.MeshBasicMaterial({ color: 0x2b2118 });
+      [-0.22, 0.22].forEach(ex => {
+        const eye = new THREE.Mesh(new THREE.CircleGeometry(0.068, 10), eyeMat);
+        eye.position.set(ex, 0.58, 0.56);
+        eye.rotation.y = ex < 0 ? -0.3 : 0.3;
+        sg.add(eye);
+      });
+      const bMat = new THREE.MeshBasicMaterial({ color: 0xff7aa2, transparent: true, opacity: 0.72 });
+      [-0.36, 0.36].forEach(bx => {
+        const b = new THREE.Mesh(new THREE.CircleGeometry(0.08, 10), bMat);
+        b.position.set(bx, 0.47, 0.51);
+        b.rotation.y = bx < 0 ? -0.45 : 0.45;
+        sg.add(b);
+      });
+      return sg;
+    }
+    const playerVisual = makeSlimeHero();
     player.add(playerVisual);
     const hatGroup = new THREE.Group();
-    hatGroup.position.set(0, 1.54, 0);
+    hatGroup.position.set(0, 1.12, 0);
     playerVisual.add(hatGroup);
 
     // 3D Wings (back equipment)
     const wingsGroup = new THREE.Group();
-    wingsGroup.position.set(0, 0.72, -0.32);
+    wingsGroup.position.set(0, 0.54, -0.46);
     const wingLeftPivot = new THREE.Group();
     const wingRightPivot = new THREE.Group();
     wingsGroup.add(wingLeftPivot, wingRightPivot);
@@ -1684,7 +2066,7 @@
     function applyTimePreset() {
       const p = TIME_PRESETS[state.timeMode];
       islandScene.background = new THREE.Color(p.sky);
-      islandScene.fog = new THREE.Fog(p.fog, 28, 72);
+      islandScene.fog = new THREE.Fog(p.fog, 42, 120);
       updateSkyGradient(p.skyTop, p.skyBot);
       starPoints.visible = state.timeMode === 2;
       houseWinMat.color.setHex(p.sky);
@@ -2110,6 +2492,40 @@
           } else {
             showDialog(n.name, '你的小屋隨時都可以進去休息喔，記得試試看換戴新帽子！');
           }
+        } else if (n.id === 'penguin') {
+          if (!state.questPenguinDone) {
+            if (state.shells >= 2) {
+              state.shells -= 2;
+              state.bells += 60;
+              state.questPenguinDone = true;
+              SFX.cash();
+              saveState();
+              updateUI();
+              showDialog(n.name, '哇！閃閃發亮的貝殼～送你 60 鈴錢，你也可以往南邊去碼頭釣魚喔！');
+            } else {
+              showDialog(n.name, '咕嘰咕嘰～我最喜歡沙灘上的貝殼了，能幫我撿 2 個貝殼嗎？');
+            }
+          } else {
+            showDialog(n.name, '南邊的海風好涼快！史萊姆軟綿綿的看起來好舒服喔～');
+          }
+        } else if (n.id === 'dino') {
+          if (!state.questDinoDone) {
+            if (state.fishSmall + state.fishSalmon + state.fishStar >= 1) {
+              if (state.fishSmall > 0) state.fishSmall--;
+              else if (state.fishSalmon > 0) state.fishSalmon--;
+              else state.fishStar--;
+              state.bells += 75;
+              state.questDinoDone = true;
+              SFX.cash();
+              saveState();
+              updateUI();
+              showDialog(n.name, '吼嗚！好新鮮的魚！這 75 鈴錢是給你的謝禮，島變好大可以慢慢逛！');
+            } else {
+              showDialog(n.name, '咚咚最愛探險和吃魚了！可以幫我從碼頭釣 1 條魚回來嗎？');
+            }
+          } else {
+            showDialog(n.name, '這座島現在有整整四倍大，到處都有松樹跟蘋果樹可以逛喔！');
+          }
         }
       }
     }
@@ -2157,14 +2573,14 @@
         } else {
           const dist = Math.hypot(nx, nz);
           if (isFlying) {
-            const FLY_WORLD_RADIUS = 38;
+            const FLY_WORLD_RADIUS = 68;
             if (dist > FLY_WORLD_RADIUS) {
               nx = (nx / dist) * FLY_WORLD_RADIUS;
               nz = (nz / dist) * FLY_WORLD_RADIUS;
             }
           } else {
             // Pier bounds vs circular island bounds
-            const onPier = Math.abs(nx) < 1.25 && nz > 19.0 && nz < 28.4;
+            const onPier = Math.abs(nx) < 1.35 && nz > 42.0 && nz < 51.4;
             if (!onPier && dist > ISLAND_RADIUS - 0.6) {
               nx = (nx / dist) * (ISLAND_RADIUS - 0.6);
               nz = (nz / dist) * (ISLAND_RADIUS - 0.6);
@@ -2281,10 +2697,48 @@
         }
       });
 
-      // Idle NPC bounce
-      npcs.forEach(n => {
-        n.group.position.y = 0.12 + Math.abs(Math.sin(now * 0.002 + n.phase)) * 0.06;
-      });
+      // Slime hero volume-conserving squash & stretch breathing + bounce
+      const sBreathe = Math.sin(now * 0.0042) * 0.055;
+      const sJumpMod = onGround ? (mag > 0.1 ? Math.sin(now * 0.015) * 0.09 : sBreathe) : (vy > 0 ? 0.14 : -0.08);
+      const sy = Math.max(0.76, Math.min(1.26, 1 + sJumpMod));
+      const sxz = 1 / Math.sqrt(sy);
+      playerVisual.scale.set(sxz, sy, sxz);
+
+      // Free-wandering NPC AI (only update when outdoors)
+      if (state.scene === 'island') {
+        npcs.forEach(n => {
+          if (n.canWander) {
+            n.waitTimer -= dt;
+            const dx = n.targetX - n.x;
+            const dz = n.targetZ - n.z;
+            const dist = Math.hypot(dx, dz);
+            if (dist < 0.35 || n.waitTimer <= 0) {
+              if (n.waitTimer <= 0) {
+                const ang = Math.random() * Math.PI * 2;
+                const rad = Math.random() * n.wanderR;
+                let tx = n.homeX + Math.cos(ang) * rad;
+                let tz = n.homeZ + Math.sin(ang) * rad;
+                const dCenter = Math.hypot(tx, tz);
+                if (dCenter > ISLAND_RADIUS - 3.0) {
+                  tx = (tx / dCenter) * (ISLAND_RADIUS - 3.0);
+                  tz = (tz / dCenter) * (ISLAND_RADIUS - 3.0);
+                }
+                n.targetX = tx;
+                n.targetZ = tz;
+                n.waitTimer = 3.0 + Math.random() * 4.5;
+              }
+            } else {
+              const spd = 1.65;
+              n.x += (dx / dist) * spd * dt;
+              n.z += (dz / dist) * spd * dt;
+              const targetRot = Math.atan2(dx, dz);
+              n.group.rotation.y += Math.sin(targetRot - n.group.rotation.y) * Math.min(1, 5 * dt);
+            }
+          }
+          n.group.position.set(n.x, 0.12 + Math.abs(Math.sin(now * 0.0026 + n.phase)) * 0.07, n.z);
+          if (n.shadow) n.shadow.position.set(n.x, 0.14, n.z);
+        });
+      }
 
       // F-17: Only update outdoor island animations when outdoors
       if (state.scene === 'island') {
@@ -2297,7 +2751,7 @@
         // Clouds
         clouds.forEach((c, i) => {
           c.position.x += (0.28 + i * 0.05) * dt;
-          if (c.position.x > 34) c.position.x = -34;
+          if (c.position.x > 66) c.position.x = -66;
         });
 
         // F-03: Pooled chimney smoke update
@@ -2379,8 +2833,8 @@
         // F-14: Expand fog smoothly when flying high
         if (islandScene.fog) {
           const altF = Math.max(0, player.position.y - 0.12);
-          islandScene.fog.near = 28 + altF * 1.4;
-          islandScene.fog.far = 72 + altF * 2.2;
+          islandScene.fog.near = 42 + altF * 1.6;
+          islandScene.fog.far = 120 + altF * 2.8;
         }
       }
 

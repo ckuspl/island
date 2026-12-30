@@ -514,6 +514,9 @@
       <span class="res-item">🐚<span id="ui-shell">0</span></span>
       <span class="res-item">✨<span id="ui-star">0</span></span>
       <span class="res-item">🐟<span id="ui-fish">0</span></span>
+      <span class="res-item">🪵<span id="ui-wood">0</span></span>
+      <span class="res-item">🪨<span id="ui-stone">0</span></span>
+      <span class="res-item">🦋<span id="ui-bug">0</span></span>
       <span class="res-item">💰<span id="ui-bells">0</span></span>
     </div>
     <div class="btn-group">
@@ -621,6 +624,7 @@
       scene: 'island', // 'island' | 'house'
       apples: 0, shells: 0, stars: 0,
       fishSmall: 0, fishSalmon: 0, fishStar: 0,
+      wood: 0, stone: 0, bugs: 0,
       bells: 30,
       timeMode: 0, // 0 day, 1 sunset, 2 night
       weather: 'clear', // 'clear' | 'rain'
@@ -723,6 +727,9 @@
       $('ui-shell').textContent = state.shells;
       $('ui-star').textContent = state.stars;
       $('ui-fish').textContent = state.fishSmall + state.fishSalmon + state.fishStar;
+      $('ui-wood').textContent = state.wood;
+      $('ui-stone').textContent = state.stone;
+      $('ui-bug').textContent = state.bugs;
       $('ui-bells').textContent = state.bells;
       $('shop-bells').textContent = state.bells;
       $('btn-time').textContent = state.timeMode === 0 ? '☀️' : state.timeMode === 1 ? '🌅' : '🌙';
@@ -765,7 +772,10 @@
         ['✨ 星星碎片', state.stars],
         ['🐟 小魚', state.fishSmall],
         ['🐠 鮭魚', state.fishSalmon],
-        ['🌟 發光海星', state.fishStar]
+        ['🌟 發光海星', state.fishStar],
+        ['🪵 木頭', state.wood],
+        ['🪨 石頭', state.stone],
+        ['🦋 昆蟲', state.bugs]
       ];
       $('bag-items').innerHTML = items.map(([k, v]) => `<div class="slot-card"><span>${k}</span><span>${v}</span></div>`).join('');
       $('bag-hats').innerHTML = HATS_DEF.filter(h => state.ownedHats.includes(h.id)).map(h => {
@@ -872,13 +882,17 @@
         state.stars * 25 +
         state.fishSmall * 15 +
         state.fishSalmon * 30 +
-        state.fishStar * 50;
+        state.fishStar * 50 +
+        state.wood * 12 +
+        state.stone * 14 +
+        state.bugs * 20;
       if (total <= 0) {
         showToast('背包裡沒有可賣的東西喔！');
         return;
       }
       state.apples = state.shells = state.stars = 0;
       state.fishSmall = state.fishSalmon = state.fishStar = 0;
+      state.wood = state.stone = state.bugs = 0;
       state.bells += total;
       saveState();
       updateUI();
@@ -898,7 +912,7 @@
     renderer.toneMappingExposure = 1.06;
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.shadowMap.enabled = true;
-    renderer.shadowMap.type = THREE.BasicShadowMap;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     $('app').appendChild(renderer.domElement);
 
     const camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 0.1, 240);
@@ -920,11 +934,12 @@
     const islandSun = new THREE.DirectionalLight(0xfff7dc, 1.25);
     islandSun.position.set(16, 26, 12);
     islandSun.castShadow = true;
-    islandSun.shadow.mapSize.set(512, 512);
+    islandSun.shadow.mapSize.set(1024, 1024);
     islandSun.shadow.camera.left = -52;
     islandSun.shadow.camera.right = 52;
     islandSun.shadow.camera.top = 52;
     islandSun.shadow.camera.bottom = -52;
+    islandSun.shadow.radius = 4;
     islandScene.add(islandSun);
 
     // Lights for House Interior
@@ -1314,6 +1329,19 @@
     foamRingOuter.rotation.x = -Math.PI / 2;
     foamRingOuter.position.y = -0.5;
     islandScene.add(foamRingOuter);
+    // 3D Rolling Wave Ring (low-cost thick Torus that swells & rolls onto the shore)
+    const rollingWaveGeo = new THREE.TorusGeometry(ISLAND_RADIUS + 3.1, 0.42, 10, 48);
+    const rollingWaveMat = new THREE.MeshStandardMaterial({
+      color: 0xe6f8ff,
+      roughness: 0.25,
+      metalness: 0.05,
+      transparent: true,
+      opacity: 0.78
+    });
+    const rollingWave = new THREE.Mesh(rollingWaveGeo, rollingWaveMat);
+    rollingWave.rotation.x = Math.PI / 2;
+    rollingWave.position.y = -0.45;
+    islandScene.add(rollingWave);
 
     const seaRockGeo = new THREE.DodecahedronGeometry(1.4, 0);
     const seaRockMat = mat(0x7c8f99);
@@ -1455,6 +1483,71 @@
     pier.position.set(0, 0, 43.0);
     islandScene.add(pier);
     const PIER_FISH_POS = { x: 0, z: 50.6 };
+
+    // New Landmark: Cozy Pavilion Gazebo (North-West meadow)
+    const gazebo = new THREE.Group();
+    const gBase = new THREE.Mesh(new THREE.CylinderGeometry(3.2, 3.4, 0.28, 8), mat(0xe6dfd1));
+    gBase.position.y = 0.14;
+    gazebo.add(gBase);
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2;
+      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.16, 2.8, 6), sharedBarkMat);
+      post.position.set(Math.cos(a) * 2.5, 1.5, Math.sin(a) * 2.5);
+      gazebo.add(post);
+    }
+    const gRoof = new THREE.Mesh(new THREE.ConeGeometry(3.8, 1.9, 6), mat(0xf4a261));
+    gRoof.position.y = 3.7;
+    gRoof.castShadow = true;
+    gazebo.add(gRoof);
+    gazebo.position.set(-20, 0.12, -16);
+    islandScene.add(gazebo);
+
+    // Harvestable Wood Stumps & Logs
+    const woodNodes = [];
+    [[-16, -2], [-22, 10], [18, 16], [22, -18], [-8, 28], [28, 6]].forEach(([wx, wz]) => {
+      const wg = new THREE.Group();
+      const log1 = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.36, 0.9, 8), sharedBarkMat);
+      log1.position.set(0, 0.45, 0);
+      const top = new THREE.Mesh(new THREE.CircleGeometry(0.31, 8), mat(0xe6c79c));
+      top.rotation.x = -Math.PI / 2;
+      top.position.set(0, 0.91, 0);
+      wg.add(log1, top);
+      wg.position.set(wx, 0.12, wz);
+      islandScene.add(wg);
+      const ws = makeContactShadow(0.65); ws.position.set(wx, 0.14, wz); islandScene.add(ws);
+      woodNodes.push({ x: wx, z: wz, group: wg, cooldown: 0 });
+    });
+
+    // Harvestable Rocks for Stone
+    const rockNodes = [];
+    [[14, 18], [-26, 2], [-18, -26], [26, -8], [8, 32], [-30, 20]].forEach(([rx, rz]) => {
+      const rg = new THREE.Group();
+      const rMain = new THREE.Mesh(new THREE.DodecahedronGeometry(0.72, 1), mat(0x9aa5b1));
+      rMain.scale.set(1.2, 0.78, 1.0);
+      rMain.position.y = 0.42;
+      rMain.castShadow = true;
+      rg.add(rMain);
+      rg.position.set(rx, 0.12, rz);
+      islandScene.add(rg);
+      const rs = makeContactShadow(0.85); rs.position.set(rx, 0.14, rz); islandScene.add(rs);
+      rockNodes.push({ x: rx, z: rz, group: rg, cooldown: 0 });
+    });
+
+    // Catchable Butterflies / Bugs (fluttering near flowers!)
+    const bugNodes = [];
+    const bugColors = [0xff8fab, 0xffe066, 0x90dbf4, 0xc77dff, 0x80ed99, 0xffb703];
+    [[-6, 8], [12, 6], [-18, 14], [20, -2], [-12, -16], [6, 26]].forEach(([bx, bz], i) => {
+      const bg = new THREE.Group();
+      const wMat = new THREE.MeshBasicMaterial({ color: bugColors[i % bugColors.length], side: THREE.DoubleSide });
+      const bWL = new THREE.Mesh(new THREE.CircleGeometry(0.24, 6), wMat);
+      bWL.position.x = -0.18;
+      const bWR = bWL.clone();
+      bWR.position.x = 0.18;
+      bg.add(bWL, bWR);
+      bg.position.set(bx, 1.5, bz);
+      islandScene.add(bg);
+      bugNodes.push({ x: bx, z: bz, homeX: bx, homeZ: bz, group: bg, wL: bWL, wR: bWR, cooldown: 0, phase: Math.random() * Math.PI * 2 });
+    });
     // F-07: Picnic Blanket & Instanced Fence Posts
     const picnicMat = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.05, 2.2), mat(0xffccd5));
     picnicMat.position.set(-6.5, 0.14, 7.5);
@@ -1892,9 +1985,62 @@
     // Player & Hats (attached to active scene)
     // -----------------------------
     const player = new THREE.Group();
+    function makeSlimeTexture() {
+      const c = document.createElement('canvas');
+      c.width = 512; c.height = 512;
+      const ctx = c.getContext('2d');
+      // Translucent mint-jade gradient
+      const g = ctx.createLinearGradient(0, 0, 0, 512);
+      g.addColorStop(0, '#96f2d7');
+      g.addColorStop(0.55, '#63e6be');
+      g.addColorStop(1, '#38d9a9');
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, 512, 512);
+
+      // Subtle glossy bubble highlights
+      ctx.fillStyle = 'rgba(255,255,255,0.32)';
+      ctx.beginPath(); ctx.ellipse(190, 145, 36, 18, -0.35, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.arc(145, 180, 10, 0, Math.PI * 2); ctx.fill();
+
+      // Face centered at u=0.5 (x=256) which maps to +Z after rotation.y = -PI/2
+      const cx = 256;
+      const eyeY = 238;
+      // Rosy blush
+      ctx.fillStyle = 'rgba(255, 122, 162, 0.72)';
+      ctx.beginPath(); ctx.ellipse(cx - 58, 266, 22, 12, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.ellipse(cx + 58, 266, 22, 12, 0, 0, Math.PI * 2); ctx.fill();
+
+      // Cute shiny dark eyes
+      [-34, 34].forEach(ox => {
+        const ex = cx + ox;
+        ctx.fillStyle = '#241b15';
+        ctx.beginPath(); ctx.ellipse(ex, eyeY, 15, 18, 0, 0, Math.PI * 2); ctx.fill();
+        // Big sparkle
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath(); ctx.arc(ex - 5, eyeY - 6, 5.5, 0, Math.PI * 2); ctx.fill();
+        // Tiny twinkle
+        ctx.beginPath(); ctx.arc(ex + 5, eyeY + 6, 2.5, 0, Math.PI * 2); ctx.fill();
+      });
+
+      // Cute happy w-smile mouth
+      ctx.strokeStyle = '#2d221c';
+      ctx.lineWidth = 4.5;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.arc(cx - 10, 264, 10, 0.15, Math.PI - 0.15);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(cx + 10, 264, 10, 0.15, Math.PI - 0.15);
+      ctx.stroke();
+
+      const tex = new THREE.CanvasTexture(c);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      return tex;
+    }
+
     function makeSlimeHero() {
       const sg = new THREE.Group();
-      const sGeo = new THREE.SphereGeometry(0.68, 28, 20);
+      const sGeo = new THREE.SphereGeometry(0.68, 32, 24);
       const sPos = sGeo.attributes.position;
       for (let i = 0; i < sPos.count; i++) {
         let x = sPos.getX(i), y = sPos.getY(i), z = sPos.getZ(i);
@@ -1903,43 +2049,29 @@
           const w = 1 + Math.abs(y) * 0.28;
           x *= w; z *= w;
         } else {
-          const t = 1 - y * 0.22;
+          const t = 1 - y * 0.2;
           x *= t; z *= t;
         }
         sPos.setXYZ(i, x, y + 0.44, z);
       }
       sGeo.computeVertexNormals();
       const sMat = new THREE.MeshStandardMaterial({
-        color: 0x6de3b8,
-        roughness: 0.18,
-        metalness: 0.05,
+        map: makeSlimeTexture(),
+        roughness: 0.2,
+        metalness: 0.04,
         transparent: true,
-        opacity: 0.88
+        opacity: 0.92
       });
       const body = new THREE.Mesh(sGeo, sMat);
+      body.rotation.y = -Math.PI / 2; // face points to +Z!
       body.castShadow = true;
       sg.add(body);
       const core = new THREE.Mesh(
         new THREE.SphereGeometry(0.22, 12, 12),
-        new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.45 })
+        new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.42 })
       );
       core.position.set(0, 0.46, 0);
       sg.add(core);
-      // Flush cute face decal on slime front
-      const eyeMat = new THREE.MeshBasicMaterial({ color: 0x2b2118 });
-      [-0.22, 0.22].forEach(ex => {
-        const eye = new THREE.Mesh(new THREE.CircleGeometry(0.068, 10), eyeMat);
-        eye.position.set(ex, 0.58, 0.56);
-        eye.rotation.y = ex < 0 ? -0.3 : 0.3;
-        sg.add(eye);
-      });
-      const bMat = new THREE.MeshBasicMaterial({ color: 0xff7aa2, transparent: true, opacity: 0.72 });
-      [-0.36, 0.36].forEach(bx => {
-        const b = new THREE.Mesh(new THREE.CircleGeometry(0.08, 10), bMat);
-        b.position.set(bx, 0.47, 0.51);
-        b.rotation.y = bx < 0 ? -0.45 : 0.45;
-        sg.add(b);
-      });
       return sg;
     }
     const playerVisual = makeSlimeHero();
@@ -1956,27 +2088,36 @@
     wingsGroup.add(wingLeftPivot, wingRightPivot);
     playerVisual.add(wingsGroup);
 
+    function buildFluffyWingSide(sideSign) {
+      const wg = new THREE.Group();
+      const mainMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.65, metalness: 0.02 });
+      const tipMat = new THREE.MeshStandardMaterial({ color: 0xd0ebff, roughness: 0.6, metalness: 0.02 });
+      const puffDefs = [
+        { x: 0.34, y: 0.16, z: 0.0, sx: 0.36, sy: 0.24, sz: 0.14, m: mainMat, rz: 0.15 },
+        { x: 0.62, y: 0.26, z: -0.02, sx: 0.38, sy: 0.22, sz: 0.13, m: mainMat, rz: 0.28 },
+        { x: 0.92, y: 0.36, z: -0.05, sx: 0.32, sy: 0.17, sz: 0.11, m: tipMat, rz: 0.38 },
+        { x: 0.50, y: 0.06, z: -0.02, sx: 0.30, sy: 0.18, sz: 0.12, m: mainMat, rz: -0.05 },
+        { x: 0.78, y: 0.14, z: -0.04, sx: 0.28, sy: 0.15, sz: 0.10, m: tipMat, rz: 0.08 },
+        { x: 0.42, y: -0.05, z: -0.03, sx: 0.24, sy: 0.14, sz: 0.10, m: tipMat, rz: -0.18 }
+      ];
+      const sphereGeo = new THREE.SphereGeometry(1, 14, 12);
+      puffDefs.forEach(p => {
+        const mesh = new THREE.Mesh(sphereGeo, p.m);
+        mesh.scale.set(p.sx, p.sy, p.sz);
+        mesh.position.set(p.x * sideSign, p.y, p.z);
+        mesh.rotation.z = p.rz * sideSign;
+        mesh.castShadow = true;
+        wg.add(mesh);
+      });
+      return wg;
+    }
+
     function applyWings() {
       wingLeftPivot.clear();
       wingRightPivot.clear();
       if (state.equippedWing === 'feather') {
-        const wMat = mat(0xffffff);
-        const wAccent = mat(0xdbeafe);
-        const lMain = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.42, 0.1), wMat);
-        lMain.position.set(-0.58, 0.12, 0);
-        lMain.rotation.z = 0.2;
-        const lTip = new THREE.Mesh(new THREE.BoxGeometry(0.65, 0.26, 0.08), wAccent);
-        lTip.position.set(-1.1, 0.28, -0.02);
-        lTip.rotation.z = 0.35;
-        wingLeftPivot.add(lMain, lTip);
-
-        const rMain = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.42, 0.1), wMat);
-        rMain.position.set(0.58, 0.12, 0);
-        rMain.rotation.z = -0.2;
-        const rTip = new THREE.Mesh(new THREE.BoxGeometry(0.65, 0.26, 0.08), wAccent);
-        rTip.position.set(1.1, 0.28, -0.02);
-        rTip.rotation.z = -0.35;
-        wingRightPivot.add(rMain, rTip);
+        wingLeftPivot.add(buildFluffyWingSide(-1));
+        wingRightPivot.add(buildFluffyWingSide(1));
       }
     }
     applyWings();
@@ -2293,8 +2434,8 @@
       $('btn-jump').style.display = 'flex';
       $('fly-alt-stack').classList.remove('show');
       $('flight-badge').classList.remove('show');
-      wingLeftPivot.rotation.y = 0;
-      wingRightPivot.rotation.y = 0;
+      wingLeftPivot.rotation.y = 0.08;
+      wingRightPivot.rotation.y = -0.08;
       if (forceLand && state.scene === 'island') {
         const d = Math.hypot(player.position.x, player.position.z);
         if (d > ISLAND_RADIUS - 0.8) {
@@ -2412,6 +2553,21 @@
           return { kind: 'tree', data: t, label: '搖晃果樹' };
         }
       }
+      for (const w of woodNodes) {
+        if (w.cooldown <= 0 && Math.hypot(px - w.x, pz - w.z) < 2.3) {
+          return { kind: 'wood', data: w, label: '收集木頭' };
+        }
+      }
+      for (const r of rockNodes) {
+        if (r.cooldown <= 0 && Math.hypot(px - r.x, pz - r.z) < 2.4) {
+          return { kind: 'rock', data: r, label: '敲擊收集石頭' };
+        }
+      }
+      for (const b of bugNodes) {
+        if (b.cooldown <= 0 && Math.hypot(px - b.x, pz - b.z) < 2.4) {
+          return { kind: 'bug', data: b, label: '捕捉蝴蝶' };
+        }
+      }
       return null;
     }
 
@@ -2456,6 +2612,33 @@
         showToast('搖下 🍎 蘋果 × 2！');
         saveState();
         updateUI();
+      } else if (target.kind === 'wood') {
+        const w = target.data;
+        w.cooldown = 22;
+        w.group.visible = false;
+        state.wood += 2;
+        spawnBurst(w.x, 1.0, w.z, 6);
+        SFX.rustle();
+        showToast('獲得 🪵 木頭 × 2！');
+        saveState(); updateUI();
+      } else if (target.kind === 'rock') {
+        const r = target.data;
+        r.cooldown = 24;
+        r.group.visible = false;
+        state.stone += 2;
+        spawnBurst(r.x, 1.0, r.z, 6);
+        SFX.pick();
+        showToast('獲得 🪨 石頭 × 2！');
+        saveState(); updateUI();
+      } else if (target.kind === 'bug') {
+        const b = target.data;
+        b.cooldown = 20;
+        b.group.visible = false;
+        state.bugs += 1;
+        spawnBurst(b.x, 1.6, b.z, 7);
+        SFX.pick();
+        showToast('抓到了 🦋 可愛蝴蝶！');
+        saveState(); updateUI();
       } else if (target.kind === 'npc') {
         const n = target.data;
         if (n.id === 'fox') {
@@ -2704,9 +2887,19 @@
       const sxz = 1 / Math.sqrt(sy);
       playerVisual.scale.set(sxz, sy, sxz);
 
-      // Free-wandering NPC AI (only update when outdoors)
+      // Free-wandering NPC AI (PAUSES and faces player during conversation!)
       if (state.scene === 'island') {
+        const talkingNow = $('dialog-box').classList.contains('show');
+        const talkingName = $('dialog-name').textContent;
         npcs.forEach(n => {
+          const isBeingTalkedTo = talkingNow && talkingName === n.name;
+          if (isBeingTalkedTo) {
+            const angToPlayer = Math.atan2(player.position.x - n.x, player.position.z - n.z);
+            n.group.rotation.y += Math.sin(angToPlayer - n.group.rotation.y) * Math.min(1, 10 * dt);
+            n.group.position.set(n.x, 0.12 + Math.abs(Math.sin(now * 0.004 + n.phase)) * 0.04, n.z);
+            if (n.shadow) n.shadow.position.set(n.x, 0.14, n.z);
+            return;
+          }
           if (n.canWander) {
             n.waitTimer -= dt;
             const dx = n.targetX - n.x;
@@ -2747,6 +2940,42 @@
         foamRing.scale.set(fs, fs, 1);
         const fs2 = 1 + Math.cos(now * 0.0017) * 0.025;
         foamRingOuter.scale.set(fs2, fs2, 1);
+
+        // 3D rolling wave swells & rolls toward the beach!
+        const wPhase = (now * 0.0016) % (Math.PI * 2);
+        const wRoll = Math.sin(wPhase);
+        const wScale = 0.992 + wRoll * 0.014;
+        rollingWave.scale.set(wScale, wScale, 0.75 + Math.max(0, wRoll) * 0.85);
+        rollingWave.position.y = -0.52 + Math.max(0, wRoll) * 0.24;
+        rollingWaveMat.opacity = 0.38 + Math.max(0, wRoll) * 0.45;
+
+        // Gentle alive wing sway even when standing/walking on ground
+        if (!isFlying && state.equippedWing === 'feather') {
+          const idleFlap = Math.sin(now * 0.0036) * 0.09;
+          wingLeftPivot.rotation.y = 0.1 + idleFlap;
+          wingRightPivot.rotation.y = -0.1 - idleFlap;
+        }
+
+        // Respawn & animate wood, rocks, butterflies
+        woodNodes.forEach(w => {
+          if (w.cooldown > 0) { w.cooldown -= dt; if (w.cooldown <= 0) w.group.visible = true; }
+        });
+        rockNodes.forEach(r => {
+          if (r.cooldown > 0) { r.cooldown -= dt; if (r.cooldown <= 0) r.group.visible = true; }
+        });
+        bugNodes.forEach(b => {
+          if (b.cooldown > 0) {
+            b.cooldown -= dt;
+            if (b.cooldown <= 0) b.group.visible = true;
+          } else {
+            b.x = b.homeX + Math.sin(now * 0.0012 + b.phase) * 2.2;
+            b.z = b.homeZ + Math.cos(now * 0.0015 + b.phase) * 2.2;
+            b.group.position.set(b.x, 1.55 + Math.sin(now * 0.004 + b.phase) * 0.25, b.z);
+            const bf = Math.sin(now * 0.025 + b.phase) * 0.7;
+            b.wL.rotation.y = bf;
+            b.wR.rotation.y = -bf;
+          }
+        });
 
         // Clouds
         clouds.forEach((c, i) => {

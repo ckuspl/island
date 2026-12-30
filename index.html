@@ -521,6 +521,9 @@
       <span class="res-item" id="ui-tool-badge" style="cursor:pointer;" title="點開背包切換工具">✋</span>
     </div>
     <div class="btn-group">
+      <button class="icon-btn" id="btn-craft" title="工作台合成與擺設">🔨</button>
+      <button class="icon-btn" id="btn-dex" title="圖鑑收集">📖</button>
+      <button class="icon-btn" id="btn-palette" title="島嶼配色主題">🎨</button>
       <button class="icon-btn" id="btn-bag" title="背包">🎒</button>
       <button class="icon-btn" id="btn-time" title="切換時間">☀️</button>
       <button class="icon-btn" id="btn-weather" title="切換天氣">🌤️</button>
@@ -593,6 +596,40 @@
     </div>
   </div>
 
+  
+  <!-- Craft & Placement Modal (v9) -->
+  <div class="modal-backdrop" id="craft-modal">
+    <div class="modal-card">
+      <button class="modal-close" data-close="craft-modal">✕</button>
+      <h3 class="modal-title">🔨 工作台：合成與島嶼擺設</h3>
+      <div style="font-size:12px;color:#7a6550;margin-bottom:8px;">
+        用木頭、石頭與蘋果製作家具或料理。製作後點「放置到腳邊」即可裝飾你的小島或屋內！
+      </div>
+      <div id="craft-list"></div>
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-top:10px;padding-top:8px;border-top:1px dashed #d4b886;">
+        <span style="font-size:12px;font-weight:700;">已擺放裝飾：<span id="placed-count">0</span> 件</span>
+        <button class="pill-btn secondary" id="btn-clear-placed" style="font-size:12px;padding:4px 10px;">收回全部裝飾</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Encyclopedia / Dex Modal (v9) -->
+  <div class="modal-backdrop" id="dex-modal">
+    <div class="modal-card">
+      <button class="modal-close" data-close="dex-modal">✕</button>
+      <h3 class="modal-title">📖 小島圖鑑（天氣／時段限定）</h3>
+      <div style="font-size:12px;color:#7a6550;margin-bottom:8px;">
+        已許願次數：🌟 <span id="dex-wishes">0</span> 次（夜晚抬頭看或點天空流星／按互動可許願）
+      </div>
+      <div style="font-size:13px;font-weight:800;margin:6px 0 4px;">🐟 魚類圖鑑</div>
+      <div class="grid-list" id="dex-fish"></div>
+      <div style="font-size:13px;font-weight:800;margin:6px 0 4px;">🦋 昆蟲圖鑑</div>
+      <div class="grid-list" id="dex-bugs"></div>
+      <div style="font-size:13px;font-weight:800;margin:6px 0 4px;">✨ 特別事件與星星</div>
+      <div class="grid-list" id="dex-stars"></div>
+    </div>
+  </div>
+
   <!-- Help Modal -->
   <div class="modal-backdrop" id="help-modal">
     <div class="modal-card">
@@ -646,7 +683,47 @@
       ownedTools: ['none'],
       equippedTool: 'none',
       questFoxDone: false,
-      questDuckBugDone: false
+      questDuckBugDone: false,
+      // v9: Crafting, Placed Furniture, Color Palette, Dex & Wish Event
+      craftedItems: { campfire: 0, lantern: 0, bench: 0, stew: 0 },
+      placedItems: [], // { type, x, z, scene }
+      paletteTheme: 'sunny', // 'sunny' | 'sakura' | 'autumn' | 'mint'
+      dex: { fish: [], bugs: [], stars: [] },
+      wishesMade: 0
+    };
+
+    // v9: Crafting Recipes
+    const RECIPES = [
+      { id: 'campfire', name: '溫馨營火', emoji: '🔥', cost: { wood: 3, stone: 2 }, desc: '放置後會微微發光與跳動', placeable: true },
+      { id: 'lantern', name: '石頭燈柱', emoji: '🏮', cost: { wood: 1, stone: 2 }, desc: '夜晚與黃昏會散發暖光', placeable: true },
+      { id: 'bench', name: '木頭長椅', emoji: '🪑', cost: { wood: 3 }, desc: '野餐或海邊休息的裝飾', placeable: true },
+      { id: 'stew', name: '蘋果熱湯', emoji: '🍲', cost: { apples: 2, wood: 1 }, desc: '立刻喝下換取 💰 45 鈴錢', placeable: false }
+    ];
+
+    // v9: Island Color Palettes
+    const PALETTES = [
+      { id: 'sunny', name: '晴朗森友（預設）', emoji: '🌿', grass: '#8ed16f', leaf: '#5f9c4b', pine: '#2f6647', ocean: 0x48b2d8, skyTop: '#5bb4e5', skyBot: '#d6f2ff' },
+      { id: 'sakura', name: '春日櫻花', emoji: '🌸', grass: '#a3d977', leaf: '#f4a7b9', pine: '#e07a9a', ocean: 0x56cfe1, skyTop: '#f7cad0', skyBot: '#fff0f3' },
+      { id: 'autumn', name: '秋日楓林', emoji: '🍁', grass: '#c9b36b', leaf: '#e76f51', pine: '#b5651d', ocean: 0x3b8ea5, skyTop: '#f4a261', skyBot: '#ffe5b4' },
+      { id: 'mint', name: '夢幻薄荷', emoji: '🫧', grass: '#72efdd', leaf: '#64dfdf', pine: '#4ea8de', ocean: 0x5e60ce, skyTop: '#a0c4ff', skyBot: '#e0fbfc' }
+    ];
+
+    // v9: Encyclopedia (Weather & Time Exclusives)
+    const DEX_DEF = {
+      fish: [
+        { id: 'small', name: '小魚', emoji: '🐟', cond: '全時段／晴天' },
+        { id: 'salmon', name: '鮭魚', emoji: '🐠', cond: '黃昏或雨天機率提升' },
+        { id: 'star_fish', name: '發光海星', emoji: '🌟', cond: '夜晚或雨天限定較易釣到' },
+        { id: 'rain_eel', name: '雨虹鰻魚', emoji: '🌈', cond: '雨天限定' }
+      ],
+      bugs: [
+        { id: 'common_bf', name: '森友粉蝶', emoji: '🦋', cond: '白天搖樹或花叢邊' },
+        { id: 'firefly', name: '夜光螢火蟲', emoji: '✨', cond: '夜晚限定' },
+        { id: 'rain_snail', name: '小雨蝸牛', emoji: '🐌', cond: '雨天限定' }
+      ],
+      stars: [
+        { id: 'wish_star', name: '許願流星', emoji: '🌠', cond: '夜晚天際流星出現時許願' }
+      ]
     };
 
     const TOOLS_DEF = [
@@ -674,7 +751,11 @@
         const raw = localStorage.getItem(SAVE_KEY);
         if (!raw) return { ...DEFAULT_STATE };
         const parsed = JSON.parse(raw);
-        return { ...DEFAULT_STATE, ...parsed, ownedHats: Array.isArray(parsed.ownedHats) ? parsed.ownedHats : ['none'], ownedWings: Array.isArray(parsed.ownedWings) ? parsed.ownedWings : ['none'], ownedTools: Array.isArray(parsed.ownedTools) ? parsed.ownedTools : ['none'] };
+        return { ...DEFAULT_STATE, ...parsed, ownedHats: Array.isArray(parsed.ownedHats) ? parsed.ownedHats : ['none'], ownedWings: Array.isArray(parsed.ownedWings) ? parsed.ownedWings : ['none'], ownedTools: Array.isArray(parsed.ownedTools) ? parsed.ownedTools : ['none'],
+          craftedItems: { campfire: 0, lantern: 0, bench: 0, stew: 0, ...(parsed.craftedItems || {}) },
+          placedItems: Array.isArray(parsed.placedItems) ? parsed.placedItems : [],
+          dex: { fish: [], bugs: [], stars: [], ...(parsed.dex || {}) }
+        };
       } catch {
         return { ...DEFAULT_STATE };
       }
@@ -2282,6 +2363,176 @@
     }
     applyTimePreset();
 
+    // v9: Apply Island Palette Theme
+    function applyPalette(themeId) {
+      const p = PALETTES.find(x => x.id === themeId) || PALETTES[0];
+      state.paletteTheme = p.id;
+      sharedAppleLeafMat.color.setHex(new THREE.Color(p.leaf).getHex());
+      sharedPineLeafMat.color.setHex(new THREE.Color(p.pine).getHex());
+      grass.material.color.setHex(new THREE.Color(p.grass).getHex());
+      ocean.material.color.setHex(p.ocean);
+      if (state.timeMode === 0) {
+        updateSkyGradient(p.skyTop, p.skyBot);
+      }
+      saveState();
+      showToast(`已切換配色：${p.emoji} ${p.name}`);
+    }
+
+    // v9: Placed Furniture 3D Meshes
+    const placedGroupIsland = new THREE.Group();
+    const placedGroupHouse = new THREE.Group();
+    islandScene.add(placedGroupIsland);
+    houseScene.add(placedGroupHouse);
+
+    function createPlacedMesh(type) {
+      const g = new THREE.Group();
+      if (type === 'campfire') {
+        for (let i = 0; i < 4; i++) {
+          const log = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.09, 0.7, 6), sharedBarkMat);
+          log.rotation.z = Math.PI / 2;
+          log.rotation.y = (i / 4) * Math.PI;
+          log.position.y = 0.09;
+          g.add(log);
+        }
+        const flame = new THREE.Mesh(
+          new THREE.ConeGeometry(0.24, 0.55, 6),
+          new THREE.MeshBasicMaterial({ color: 0xff7b00 })
+        );
+        flame.position.y = 0.36;
+        g.add(flame);
+        addGlowSprite(g, 0, 0.45, 0, 1.4);
+      } else if (type === 'lantern') {
+        const post = new THREE.Mesh(new THREE.BoxGeometry(0.22, 1.1, 0.22), mat(0x8d99ae));
+        post.position.y = 0.55;
+        const lamp = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.32, 0.32), lampMat);
+        lamp.position.y = 1.2;
+        g.add(post, lamp);
+        addGlowSprite(g, 0, 1.2, 0, 1.7);
+      } else if (type === 'bench') {
+        const seat = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.14, 0.55), mat(0xb07d62));
+        seat.position.y = 0.42;
+        const back = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.48, 0.1), mat(0xb07d62));
+        back.position.set(0, 0.72, -0.22);
+        const legL = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.42, 0.45), mat(0x6c584c));
+        legL.position.set(-0.6, 0.21, 0);
+        const legR = legL.clone();
+        legR.position.x = 0.6;
+        g.add(seat, back, legL, legR);
+      }
+      return g;
+    }
+
+    function rebuildPlacedItems() {
+      placedGroupIsland.clear();
+      placedGroupHouse.clear();
+      state.placedItems.forEach(item => {
+        const mesh = createPlacedMesh(item.type);
+        mesh.position.set(item.x, item.scene === 'house' ? 0 : 0.12, item.z);
+        if (item.scene === 'house') placedGroupHouse.add(mesh);
+        else placedGroupIsland.add(mesh);
+      });
+    }
+    rebuildPlacedItems();
+
+    function unlockDex(cat, id, label) {
+      if (!state.dex[cat]) state.dex[cat] = [];
+      if (!state.dex[cat].includes(id)) {
+        state.dex[cat].push(id);
+        showToast(`📖 新圖鑑解鎖：${label}！`);
+        saveState();
+      }
+    }
+
+    // v9: Shooting Star / Wish Event
+    const wishStarMesh = new THREE.Mesh(
+      new THREE.OctahedronGeometry(0.42, 0),
+      new THREE.MeshBasicMaterial({ color: 0xfff3b0 })
+    );
+    wishStarMesh.visible = false;
+    islandScene.add(wishStarMesh);
+    let wishActive = false;
+    let wishTimer = 6;
+    let wishLife = 0;
+
+    function openCraft() {
+      const list = $('craft-list');
+      list.innerHTML = RECIPES.map(r => {
+        const owned = state.craftedItems[r.id] || 0;
+        const costText = Object.entries(r.cost).map(([k, v]) => {
+          const icon = k === 'wood' ? '🪵' : k === 'stone' ? '🪨' : '🍎';
+          return `${icon}${v}`;
+        }).join(' ');
+        const canCraft = Object.entries(r.cost).every(([k, v]) => (state[k] || 0) >= v);
+        return `
+          <div class="shop-row" style="flex-direction:column;align-items:stretch;gap:4px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;">
+              <span>${r.emoji} ${r.name} <small style="color:#7a6550;">(擁有 ${owned})</small></span>
+              <div style="display:flex;gap:6px;">
+                <button class="pill-btn ${canCraft ? '' : 'secondary'}" data-craft="${r.id}">製作 (${costText})</button>
+                ${r.placeable && owned > 0 ? `<button class="pill-btn active" data-place="${r.id}">擺放</button>` : ''}
+              </div>
+            </div>
+            <div style="font-size:11px;color:#7a6550;">${r.desc}</div>
+          </div>`;
+      }).join('');
+      $('placed-count').textContent = state.placedItems.length;
+
+      list.querySelectorAll('[data-craft]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const r = RECIPES.find(x => x.id === btn.dataset.craft);
+          if (!r) return;
+          const ok = Object.entries(r.cost).every(([k, v]) => (state[k] || 0) >= v);
+          if (!ok) { showToast('材料不夠，再去收集木頭／石頭／蘋果吧！'); return; }
+          Object.entries(r.cost).forEach(([k, v]) => { state[k] -= v; });
+          if (r.id === 'stew') {
+            state.bells += 45;
+            SFX.cash();
+            showToast('🍲 喝下蘋果熱湯！活力滿滿，獲得 💰 45 鈴錢！');
+          } else {
+            state.craftedItems[r.id] = (state.craftedItems[r.id] || 0) + 1;
+            SFX.pick();
+            showToast(`🔨 成功製作 ${r.emoji} ${r.name}！`);
+          }
+          saveState(); updateUI(); openCraft();
+        });
+      });
+
+      list.querySelectorAll('[data-place]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const id = btn.dataset.place;
+          if ((state.craftedItems[id] || 0) <= 0) return;
+          state.craftedItems[id]--;
+          const px = +(player.position.x + Math.sin(player.rotation.y) * 1.4).toFixed(2);
+          const pz = +(player.position.z + Math.cos(player.rotation.y) * 1.4).toFixed(2);
+          state.placedItems.push({ type: id, x: px, z: pz, scene: state.scene });
+          rebuildPlacedItems();
+          saveState(); updateUI();
+          SFX.pick();
+          showToast('✨ 已擺放到角色前方！');
+          $('craft-modal').classList.remove('show');
+        });
+      });
+
+      $('craft-modal').classList.add('show');
+    }
+
+    function openDex() {
+      $('dex-wishes').textContent = state.wishesMade || 0;
+      const renderCat = (elId, cat) => {
+        $(elId).innerHTML = DEX_DEF[cat].map(item => {
+          const unlocked = (state.dex[cat] || []).includes(item.id);
+          return `<div class="slot-card" style="flex-direction:column;align-items:flex-start;gap:2px;opacity:${unlocked ? 1 : 0.6};">
+            <span>${unlocked ? item.emoji : '❓'} ${unlocked ? item.name : '未解鎖'}</span>
+            <span style="font-size:10px;color:#7a6550;font-weight:500;">${item.cond}</span>
+          </div>`;
+        }).join('');
+      };
+      renderCat('dex-fish', 'fish');
+      renderCat('dex-bugs', 'bugs');
+      renderCat('dex-stars', 'stars');
+      $('dex-modal').classList.add('show');
+    }
+
     // -----------------------------
     // Scene Transition
     // -----------------------------
@@ -2373,15 +2624,24 @@
         bobber.visible = false;
         $('fish-banner').style.display = 'none';
         const r = Math.random();
-        if (r < 0.55) {
-          state.fishSmall++;
-          showToast('🎉 釣到了 🐟 小魚！');
-        } else if (r < 0.85) {
+        const isRain = state.weather === 'rain';
+        const isNight = state.timeMode === 2;
+        if (isRain && r < 0.35) {
           state.fishSalmon++;
+          unlockDex('fish', 'rain_eel', '🌈 雨虹鰻魚');
+          showToast('🎉 雨天限定！釣到了 🌈 雨虹鰻魚（以鮭魚計）！');
+        } else if ((isNight || isRain) && r < 0.62) {
+          state.fishStar++;
+          unlockDex('fish', 'star_fish', '🌟 發光海星');
+          showToast('✨ 釣到了稀有 🌟 發光海星！');
+        } else if (r < 0.8) {
+          state.fishSalmon++;
+          unlockDex('fish', 'salmon', '🐠 鮭魚');
           showToast('🎉 釣到了 🐠 鮭魚！');
         } else {
-          state.fishStar++;
-          showToast('✨ 釣到了稀有 🌟 發光海星！');
+          state.fishSmall++;
+          unlockDex('fish', 'small', '🐟 小魚');
+          showToast('🎉 釣到了 🐟 小魚！');
         }
         SFX.pick();
         saveState();
@@ -2542,6 +2802,24 @@
     $('btn-interact').addEventListener('pointerdown', (e) => { e.preventDefault(); ensureAudio(); triggerInteract(); });
 
     // Top Buttons
+    $('btn-craft').addEventListener('click', () => { ensureAudio(); openCraft(); });
+    $('btn-dex').addEventListener('click', () => { ensureAudio(); openDex(); });
+    $('btn-palette').addEventListener('click', () => {
+      ensureAudio();
+      const idx = PALETTES.findIndex(p => p.id === state.paletteTheme);
+      const next = PALETTES[(idx + 1) % PALETTES.length];
+      applyPalette(next.id);
+    });
+    $('btn-clear-placed').addEventListener('click', () => {
+      if (state.placedItems.length === 0) return;
+      state.placedItems.forEach(it => {
+        state.craftedItems[it.type] = (state.craftedItems[it.type] || 0) + 1;
+      });
+      state.placedItems = [];
+      rebuildPlacedItems();
+      saveState(); updateUI(); openCraft();
+      showToast('已收回所有擺放的裝飾！');
+    });
     $('btn-bag').addEventListener('click', () => { ensureAudio(); openBag(); });
     $('ui-tool-badge').addEventListener('click', () => { ensureAudio(); openBag(); });
     $('btn-time').addEventListener('click', () => {
@@ -2597,6 +2875,7 @@
         return null;
       }
 
+      if (wishActive && state.timeMode === 2) return { kind: 'wish', label: '🌠 向流星許願！' };
       if (fishPhase !== 'idle') return { kind: 'fish', label: fishPhase === 'bite' ? '立刻收竿！' : '收起釣竿' };
       if (Math.hypot(px - HOUSE_DOOR_POS.x, pz - HOUSE_DOOR_POS.z) < 2.1) return { kind: 'enterHouse', label: '進入小屋' };
       if (Math.hypot(px - PIER_FISH_POS.x, pz - PIER_FISH_POS.z) < 2.4) return { kind: 'fish', label: '在碼頭釣魚' };
@@ -2659,6 +2938,18 @@
         applyTimePreset();
         saveState();
         showDialog('休息一下', '你在暖呼呼的床上睡了一覺，時間推進到下個時段了！');
+      } else if (target.kind === 'wish') {
+        wishActive = false;
+        wishStarMesh.visible = false;
+        wishTimer = 10 + Math.random() * 8;
+        state.stars += 1;
+        state.bells += 30;
+        state.wishesMade = (state.wishesMade || 0) + 1;
+        unlockDex('stars', 'wish_star', '🌠 許願流星');
+        SFX.cash();
+        spawnBurst(player.position.x, player.position.y + 1.8, player.position.z, 10);
+        showToast('🌠 許願成功！獲得 ✨星星碎片×1 與 💰30 鈴錢！');
+        saveState(); updateUI();
       } else if (target.kind === 'fish') {
         startOrReelFishing();
       } else if (target.kind === 'pickup') {
@@ -2769,7 +3060,16 @@
         state.bugs += 1;
         spawnBurst(b.x, 1.6, b.z, 7);
         SFX.pick();
-        showToast('抓到了 🦋 可愛蝴蝶！');
+        if (state.timeMode === 2) {
+          unlockDex('bugs', 'firefly', '✨ 夜光螢火蟲');
+          showToast('✨ 夜晚限定！抓到了夜光螢火蟲！');
+        } else if (state.weather === 'rain') {
+          unlockDex('bugs', 'rain_snail', '🐌 小雨蝸牛');
+          showToast('🐌 雨天限定！抓到了小雨蝸牛！');
+        } else {
+          unlockDex('bugs', 'common_bf', '🦋 森友粉蝶');
+          showToast('抓到了 🦋 森友粉蝶！');
+        }
         saveState(); updateUI();
       } else if (target.kind === 'npc') {
         const n = target.data;
@@ -3260,6 +3560,33 @@
           islandScene.fog.near = 42 + altF * 1.6;
           islandScene.fog.far = 120 + altF * 2.8;
         }
+      }
+
+      // v9: Night Shooting Star / Wish Event
+      if (state.scene === 'island' && state.timeMode === 2) {
+        if (!wishActive) {
+          wishTimer -= dt;
+          if (wishTimer <= 0) {
+            wishActive = true;
+            wishLife = 7.5;
+            wishStarMesh.visible = true;
+            wishStarMesh.position.set(player.position.x - 12, 11.5, player.position.z - 8);
+            showToast('🌠 天空出現流星了！快按「互動」許願！');
+          }
+        } else {
+          wishLife -= dt;
+          wishStarMesh.position.x += 3.2 * dt;
+          wishStarMesh.position.y -= 0.7 * dt;
+          wishStarMesh.rotation.y += dt * 4;
+          if (wishLife <= 0) {
+            wishActive = false;
+            wishStarMesh.visible = false;
+            wishTimer = 12 + Math.random() * 8;
+          }
+        }
+      } else if (wishActive) {
+        wishActive = false;
+        wishStarMesh.visible = false;
       }
 
       // Rain animation

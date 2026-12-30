@@ -139,20 +139,22 @@
       to { transform: translateX(-50%) scale(1.08); }
     }
 
-    /* Dialog Box */
+    /* Dialog Box (Layer 35: below action buttons at 45, centered to avoid left/right controls) */
     #dialog-box {
       position: fixed;
       left: 50%;
       bottom: calc(env(safe-area-inset-bottom, 0px) + 12px);
       transform: translateX(-50%);
-      width: min(90vw, 480px);
+      width: min(58vw, 440px);
+      max-width: calc(100vw - 240px);
+      min-width: 220px;
       background: rgba(255, 250, 238, 0.96);
       border: 3px solid #d4b886;
       border-radius: 18px;
       padding: 12px 38px 12px 14px;
       box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
       color: #4a3b2c;
-      z-index: 40;
+      z-index: 35;
       display: none;
       cursor: pointer;
     }
@@ -197,33 +199,50 @@
       position: fixed;
       inset: 0;
       pointer-events: none;
-      z-index: 15;
+      z-index: 10;
+    }
+    /* Dynamic Floating Joystick Touch Zone (bottom-left 40% x 60%, avoids top HUD) */
+    #joystick-touch-area {
+      position: fixed;
+      left: 0;
+      bottom: 0;
+      width: 40vw;
+      height: 60vh;
+      pointer-events: auto;
+      touch-action: none;
+      z-index: 10;
     }
     #joystick-zone {
       position: fixed;
       left: calc(env(safe-area-inset-left, 0px) + 18px);
       bottom: calc(env(safe-area-inset-bottom, 0px) + 18px);
-      width: 108px;
-      height: 108px;
+      width: 104px;
+      height: 104px;
       border-radius: 50%;
-      background: rgba(255, 250, 238, 0.36);
-      border: 2px solid rgba(255, 255, 255, 0.65);
-      pointer-events: auto;
-      touch-action: none;
+      background: rgba(255, 250, 238, 0.32);
+      border: 2px solid rgba(255, 255, 255, 0.6);
+      pointer-events: none;
       display: flex;
       align-items: center;
       justify-content: center;
+      opacity: 0.38;
+      transition: opacity 0.15s ease;
+    }
+    #joystick-zone.active {
+      opacity: 1;
+      background: rgba(255, 250, 238, 0.48);
     }
     #joystick-knob {
-      width: 44px;
-      height: 44px;
+      width: 42px;
+      height: 42px;
       border-radius: 50%;
-      background: rgba(255, 250, 238, 0.9);
+      background: rgba(255, 250, 238, 0.92);
       border: 2px solid #d4b886;
       box-shadow: 0 3px 8px rgba(0, 0, 0, 0.16);
       transform: translate(0px, 0px);
       pointer-events: none;
     }
+    /* Action Buttons (Layer 45: always above Dialog Box at 35) */
     .action-buttons {
       position: fixed;
       right: calc(env(safe-area-inset-right, 0px) + 18px);
@@ -232,6 +251,30 @@
       align-items: flex-end;
       gap: 10px;
       pointer-events: auto;
+      z-index: 45;
+    }
+    /* Flight Scheme A: Vertical ▲ / ▼ stack */
+    .fly-alt-stack {
+      display: none;
+      flex-direction: column;
+      gap: 8px;
+      align-items: center;
+    }
+    .fly-alt-stack.show {
+      display: flex;
+    }
+    #btn-ascend, #btn-descend {
+      width: 52px;
+      height: 46px;
+      border-radius: 14px;
+      font-size: 13px;
+      display: flex;
+    }
+    #btn-ascend {
+      background: rgba(88, 178, 220, 0.94);
+    }
+    #btn-descend {
+      background: rgba(94, 148, 178, 0.94);
     }
     .action-btn {
       border-radius: 50%;
@@ -272,15 +315,7 @@
     #btn-fly.flying {
       background: rgba(235, 118, 152, 0.95);
     }
-    #btn-descend {
-      width: 54px;
-      height: 54px;
-      background: rgba(94, 148, 178, 0.92);
-      display: none;
-    }
-    #btn-descend.show {
-      display: flex;
-    }
+    /* Scheme A ascend/descend handled by .fly-alt-stack */
     #flight-badge {
       position: fixed;
       top: calc(env(safe-area-inset-top, 0px) + 52px);
@@ -459,7 +494,8 @@
       #btn-descend { width: 46px; height: 46px; font-size: 11px; }
       #btn-interact { width: 62px; height: 62px; font-size: 13px; }
       #dialog-box {
-        width: min(76vw, 460px);
+        width: min(56vw, 420px);
+        max-width: calc(100vw - 220px);
         padding: 8px 36px 8px 12px;
         bottom: calc(env(safe-area-inset-bottom, 0px) + 8px);
       }
@@ -506,9 +542,13 @@
 
   <!-- Virtual Controls -->
   <div id="controls">
+    <div id="joystick-touch-area"></div>
     <div id="joystick-zone"><div id="joystick-knob"></div></div>
     <div class="action-buttons">
-      <button class="action-btn" id="btn-descend">降落</button>
+      <div class="fly-alt-stack" id="fly-alt-stack">
+        <button class="action-btn" id="btn-ascend">▲ 上</button>
+        <button class="action-btn" id="btn-descend">▼ 下</button>
+      </div>
       <button class="action-btn" id="btn-fly">飛</button>
       <button class="action-btn" id="btn-jump">跳</button>
       <button class="action-btn" id="btn-interact">互動</button>
@@ -1506,20 +1546,31 @@
     });
     window.addEventListener('keyup', (e) => { keys[e.code] = false; });
 
-    // Virtual Joystick (Pointer Events)
+    // Dynamic Floating Joystick (Type 1: bottom-left 40%x60%, 6px threshold, locked during dialog/modals)
+    const joyTouchArea = $('joystick-touch-area');
     const joyZone = $('joystick-zone');
     const joyKnob = $('joystick-knob');
     let joyVec = { x: 0, y: 0 };
     let joyPointerId = null;
+    let joyOrigin = { x: 0, y: 0 };
+    let joyEnabled = true;
+
+    function isUiOverlayOpen() {
+      if ($('dialog-box').classList.contains('show')) return true;
+      return Array.from(document.querySelectorAll('.modal-backdrop')).some(m => m.classList.contains('show'));
+    }
 
     function updateJoystick(clientX, clientY) {
-      const rect = joyZone.getBoundingClientRect();
-      const cx = rect.left + rect.width / 2;
-      const cy = rect.top + rect.height / 2;
-      const maxR = rect.width * 0.36;
-      let dx = clientX - cx;
-      let dy = clientY - cy;
+      const maxR = 42;
+      let dx = clientX - joyOrigin.x;
+      let dy = clientY - joyOrigin.y;
       const dist = Math.hypot(dx, dy);
+      if (dist < 6) {
+        joyKnob.style.transform = 'translate(0px, 0px)';
+        joyVec.x = 0;
+        joyVec.y = 0;
+        return;
+      }
       if (dist > maxR) {
         dx = (dx / dist) * maxR;
         dy = (dy / dist) * maxR;
@@ -1528,13 +1579,21 @@
       joyVec.x = dx / maxR;
       joyVec.y = dy / maxR;
     }
-    joyZone.addEventListener('pointerdown', (e) => {
+
+    joyTouchArea.addEventListener('pointerdown', (e) => {
+      if (!joyEnabled || isUiOverlayOpen()) return;
       joyPointerId = e.pointerId;
-      joyZone.setPointerCapture(e.pointerId);
+      joyTouchArea.setPointerCapture(e.pointerId);
       ensureAudio();
+      joyOrigin.x = e.clientX;
+      joyOrigin.y = e.clientY;
+      joyZone.style.left = (e.clientX - joyZone.offsetWidth / 2) + 'px';
+      joyZone.style.top = (e.clientY - joyZone.offsetHeight / 2) + 'px';
+      joyZone.style.bottom = 'auto';
+      joyZone.classList.add('active');
       updateJoystick(e.clientX, e.clientY);
     });
-    joyZone.addEventListener('pointermove', (e) => {
+    joyTouchArea.addEventListener('pointermove', (e) => {
       if (e.pointerId !== joyPointerId) return;
       updateJoystick(e.clientX, e.clientY);
     });
@@ -1544,9 +1603,13 @@
       joyVec.x = 0;
       joyVec.y = 0;
       joyKnob.style.transform = 'translate(0px, 0px)';
+      joyZone.classList.remove('active');
+      joyZone.style.left = '';
+      joyZone.style.top = '';
+      joyZone.style.bottom = '';
     }
-    joyZone.addEventListener('pointerup', resetJoy);
-    joyZone.addEventListener('pointercancel', resetJoy);
+    joyTouchArea.addEventListener('pointerup', resetJoy);
+    joyTouchArea.addEventListener('pointercancel', resetJoy);
 
     let vy = 0;
     let onGround = true;
@@ -1562,8 +1625,8 @@
       vy = 0;
       $('btn-fly').classList.add('flying');
       $('btn-fly').textContent = '降';
-      $('btn-jump').textContent = '上升';
-      $('btn-descend').classList.add('show');
+      $('btn-jump').style.display = 'none';
+      $('fly-alt-stack').classList.add('show');
       $('flight-badge').classList.add('show');
       SFX.flap();
       if (player.position.y < 1.2) player.position.y = 1.6;
@@ -1575,8 +1638,8 @@
       holdDescend = false;
       $('btn-fly').classList.remove('flying');
       $('btn-fly').textContent = '飛';
-      $('btn-jump').textContent = '跳';
-      $('btn-descend').classList.remove('show');
+      $('btn-jump').style.display = 'flex';
+      $('fly-alt-stack').classList.remove('show');
       $('flight-badge').classList.remove('show');
       wingLeftPivot.rotation.y = 0;
       wingRightPivot.rotation.y = 0;
@@ -1612,7 +1675,12 @@
     $('btn-jump').addEventListener('pointercancel', () => { holdAscend = false; });
     $('btn-jump').addEventListener('pointerleave', () => { holdAscend = false; });
 
-    $('btn-descend').addEventListener('pointerdown', (e) => { e.preventDefault(); holdDescend = true; });
+    $('btn-ascend').addEventListener('pointerdown', (e) => { e.preventDefault(); ensureAudio(); holdAscend = true; SFX.flap(); });
+    $('btn-ascend').addEventListener('pointerup', () => { holdAscend = false; });
+    $('btn-ascend').addEventListener('pointercancel', () => { holdAscend = false; });
+    $('btn-ascend').addEventListener('pointerleave', () => { holdAscend = false; });
+
+    $('btn-descend').addEventListener('pointerdown', (e) => { e.preventDefault(); ensureAudio(); holdDescend = true; });
     $('btn-descend').addEventListener('pointerup', () => { holdDescend = false; });
     $('btn-descend').addEventListener('pointercancel', () => { holdDescend = false; });
     $('btn-descend').addEventListener('pointerleave', () => { holdDescend = false; });
@@ -1641,8 +1709,10 @@
       saveState();
     });
     $('btn-joy-toggle').addEventListener('click', () => {
-      const hidden = joyZone.style.display === 'none';
-      joyZone.style.display = hidden ? 'flex' : 'none';
+      joyEnabled = !joyEnabled;
+      joyZone.style.display = joyEnabled ? 'flex' : 'none';
+      joyTouchArea.style.display = joyEnabled ? 'block' : 'none';
+      showToast(joyEnabled ? '🎮 已開啟左下角動態搖桿' : '🎮 已隱藏搖桿');
     });
     $('btn-help').addEventListener('click', () => $('help-modal').classList.add('show'));
     $('btn-reset').addEventListener('click', () => {
@@ -1956,10 +2026,12 @@
         rainGeo.attributes.position.needsUpdate = true;
       }
 
-      // Hint Pill
+      // Hint Pill & Interact Button label sync
+      const dialogOpen = $('dialog-box').classList.contains('show');
+      $('btn-interact').textContent = dialogOpen ? '確定' : '互動';
       const near = getNearestTarget();
       const hint = $('hint-pill');
-      if (near && !$('dialog-box').classList.contains('show')) {
+      if (near && !dialogOpen) {
         hint.textContent = near.label;
         hint.classList.add('show');
       } else {

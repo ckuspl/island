@@ -260,6 +260,44 @@
       height: 72px;
       background: rgba(242, 184, 75, 0.95);
     }
+    #btn-fly {
+      width: 58px;
+      height: 58px;
+      background: rgba(142, 124, 246, 0.94);
+      display: none;
+    }
+    #btn-fly.unlocked {
+      display: flex;
+    }
+    #btn-fly.flying {
+      background: rgba(235, 118, 152, 0.95);
+    }
+    #btn-descend {
+      width: 54px;
+      height: 54px;
+      background: rgba(94, 148, 178, 0.92);
+      display: none;
+    }
+    #btn-descend.show {
+      display: flex;
+    }
+    #flight-badge {
+      position: fixed;
+      top: calc(env(safe-area-inset-top, 0px) + 52px);
+      right: calc(env(safe-area-inset-right, 0px) + 10px);
+      background: rgba(92, 76, 186, 0.86);
+      color: #fff;
+      font-size: 12px;
+      font-weight: 700;
+      padding: 3px 10px;
+      border-radius: 999px;
+      z-index: 22;
+      display: none;
+      pointer-events: none;
+    }
+    #flight-badge.show {
+      display: block;
+    }
 
     /* Modals (Bag / Shop / Help) */
     .modal-backdrop {
@@ -417,7 +455,8 @@
         right: calc(env(safe-area-inset-right, 0px) + 12px);
         bottom: calc(env(safe-area-inset-bottom, 0px) + 12px);
       }
-      #btn-jump { width: 50px; height: 50px; font-size: 12px; }
+      #btn-jump, #btn-fly { width: 50px; height: 50px; font-size: 12px; }
+      #btn-descend { width: 46px; height: 46px; font-size: 11px; }
       #btn-interact { width: 62px; height: 62px; font-size: 13px; }
       #dialog-box {
         width: min(76vw, 460px);
@@ -453,6 +492,7 @@
   </div>
 
   <div id="fish-banner">等待魚兒上鉤...</div>
+  <div id="flight-badge">🪽 飛行中 高度 <span id="ui-alt">0</span>m</div>
   <div id="hint-pill"></div>
   <div id="toast"></div>
   <div id="fade-overlay"></div>
@@ -468,6 +508,8 @@
   <div id="controls">
     <div id="joystick-zone"><div id="joystick-knob"></div></div>
     <div class="action-buttons">
+      <button class="action-btn" id="btn-descend">降落</button>
+      <button class="action-btn" id="btn-fly">飛</button>
       <button class="action-btn" id="btn-jump">跳</button>
       <button class="action-btn" id="btn-interact">互動</button>
     </div>
@@ -481,6 +523,8 @@
       <div class="grid-list" id="bag-items"></div>
       <div style="font-size:13px;font-weight:800;margin:8px 0 6px;">🧢 戴上帽子</div>
       <div class="grid-list" id="bag-hats"></div>
+      <div style="font-size:13px;font-weight:800;margin:8px 0 6px;">🪽 背後裝備（穿戴後可飛行）</div>
+      <div class="grid-list" id="bag-wings"></div>
     </div>
   </div>
 
@@ -493,7 +537,10 @@
         <span style="font-size:13px;font-weight:800;">目前鈴錢：💰 <span id="shop-bells">0</span></span>
         <button class="pill-btn" id="btn-sell-all">全部賣出換錢</button>
       </div>
+      <div style="font-size:13px;font-weight:800;margin:4px 0 6px;">🧢 帽子</div>
       <div id="shop-hats-list"></div>
+      <div style="font-size:13px;font-weight:800;margin:10px 0 6px;">🪽 飛行翅膀</div>
+      <div id="shop-wings-list"></div>
     </div>
   </div>
 
@@ -507,7 +554,7 @@
         <li><strong>互動</strong>：靠近果樹、貝殼、星星、NPC、小屋門或碼頭時，點右下角「互動」（電腦按 <code>E</code>）。</li>
         <li><strong>進入小屋</strong>：走到紅屋頂小屋門口按互動，可進屋在床邊休息切換日夜。</li>
         <li><strong>碼頭釣魚</strong>：走到南邊木棧道末端按互動拋竿，出現「！」時立刻再按互動收竿。</li>
-        <li><strong>商店與換裝</strong>：找右側帳篷的小狐狸 鈴鈴 賣戰利品換鈴錢、買帽子，並在右上角 🎒 背包自由換戴。</li>
+        <li><strong>商店與飛行翅膀</strong>：找右側帳篷的小狐狸 鈴鈴 買「🪽 羽毛翅膀」，穿戴後右下角會出現「飛」按鈕；飛起來可按「跳」上升、「降落」下降，並自由飛越海面收集空中星星！</li>
         <li><strong>自動存檔</strong>：進度與位置會自動儲存，旋轉手機重載也能接著玩。</li>
       </ul>
     </div>
@@ -540,8 +587,15 @@
       questDuckDone: false,
       questBunnyDone: false,
       ownedHats: ['none'],
-      equippedHat: 'none'
+      equippedHat: 'none',
+      ownedWings: ['none'],
+      equippedWing: 'none'
     };
+
+    const WINGS_DEF = [
+      { id: 'none', name: '不戴翅膀', price: 0, emoji: '🚫' },
+      { id: 'feather', name: '羽毛翅膀（可飛行）', price: 60, emoji: '🪽' }
+    ];
 
     const HATS_DEF = [
       { id: 'none', name: '不戴帽子', price: 0, emoji: '🙂' },
@@ -556,7 +610,7 @@
         const raw = localStorage.getItem(SAVE_KEY);
         if (!raw) return { ...DEFAULT_STATE };
         const parsed = JSON.parse(raw);
-        return { ...DEFAULT_STATE, ...parsed, ownedHats: Array.isArray(parsed.ownedHats) ? parsed.ownedHats : ['none'] };
+        return { ...DEFAULT_STATE, ...parsed, ownedHats: Array.isArray(parsed.ownedHats) ? parsed.ownedHats : ['none'], ownedWings: Array.isArray(parsed.ownedWings) ? parsed.ownedWings : ['none'] };
       } catch {
         return { ...DEFAULT_STATE };
       }
@@ -604,7 +658,8 @@
       splash: () => playTone(300, 0.18, 'sine', 0.08, 120),
       bite: () => { playTone(780, 0.1, 'square', 0.06, 1040); setTimeout(() => playTone(980, 0.1, 'square', 0.06, 1320), 90); },
       cash: () => { playTone(660, 0.09, 'sine', 0.08); setTimeout(() => playTone(990, 0.18, 'sine', 0.08), 80); },
-      jump: () => playTone(280, 0.12, 'sine', 0.06, 520)
+      jump: () => playTone(280, 0.12, 'sine', 0.06, 520),
+      flap: () => playTone(210, 0.09, 'triangle', 0.04, 340)
     };
 
     // -----------------------------
@@ -629,6 +684,13 @@
       $('btn-time').textContent = state.timeMode === 0 ? '☀️' : state.timeMode === 1 ? '🌅' : '🌙';
       $('btn-weather').textContent = state.weather === 'clear' ? '🌤️' : '🌧️';
       $('btn-sound').textContent = state.muted ? '🔇' : '🔊';
+      const hasWing = state.equippedWing && state.equippedWing !== 'none';
+      const flyBtn = $('btn-fly');
+      if (hasWing && state.scene === 'island') {
+        flyBtn.classList.add('unlocked');
+      } else {
+        flyBtn.classList.remove('unlocked');
+      }
     }
 
     let dialogCallback = null;
@@ -675,6 +737,21 @@
           openBag();
         });
       });
+      $('bag-wings').innerHTML = WINGS_DEF.filter(w => state.ownedWings.includes(w.id)).map(w => {
+        const active = state.equippedWing === w.id;
+        return `<button class="pill-btn ${active ? 'active' : 'secondary'}" data-equip-wing="${w.id}">${w.emoji} ${w.name}${active ? '（穿戴中）' : ''}</button>`;
+      }).join('');
+      $('bag-wings').querySelectorAll('[data-equip-wing]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          state.equippedWing = btn.dataset.equipWing;
+          if (state.equippedWing === 'none' && isFlying) stopFlying(true);
+          applyWings();
+          saveState();
+          updateUI();
+          SFX.pick();
+          openBag();
+        });
+      });
       $('bag-modal').classList.add('show');
     }
 
@@ -710,6 +787,37 @@
           openShop();
         });
       });
+      const wList = $('shop-wings-list');
+      wList.innerHTML = WINGS_DEF.filter(w => w.id !== 'none').map(w => {
+        const owned = state.ownedWings.includes(w.id);
+        return `
+          <div class="shop-row">
+            <span>${w.emoji} ${w.name}</span>
+            ${owned
+              ? `<button class="pill-btn secondary" disabled>已擁有</button>`
+              : `<button class="pill-btn" data-buy-wing="${w.id}">💰 ${w.price}</button>`}
+          </div>`;
+      }).join('');
+      wList.querySelectorAll('[data-buy-wing]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const id = btn.dataset.buyWing;
+          const w = WINGS_DEF.find(x => x.id === id);
+          if (!w || state.ownedWings.includes(id)) return;
+          if (state.bells < w.price) {
+            showToast('鈴錢不夠，先去賣東西或收集星星吧！');
+            return;
+          }
+          state.bells -= w.price;
+          state.ownedWings.push(id);
+          state.equippedWing = id;
+          applyWings();
+          saveState();
+          updateUI();
+          SFX.cash();
+          showToast(`買到了 ${w.emoji} ${w.name}！穿戴後可點右下角「飛」`);
+          openShop();
+        });
+      });
       $('shop-modal').classList.add('show');
     }
 
@@ -738,8 +846,13 @@
     // Three.js Setup
     // -----------------------------
     const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+    const basePixelRatio = Math.min(window.devicePixelRatio || 1, 1.5);
+    let currentPixelRatio = basePixelRatio;
+    renderer.setPixelRatio(currentPixelRatio);
     renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.06;
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.BasicShadowMap;
     $('app').appendChild(renderer.domElement);
@@ -777,6 +890,78 @@
     houseLight.position.set(0, 4.5, 0);
     houseScene.add(houseLight);
 
+        // -----------------------------
+    // Lightweight Procedural Textures (A-01 Bump/Albedo, C-02 Glow Sprite)
+    // -----------------------------
+    function makeWoodTexture() {
+      const c = document.createElement('canvas');
+      c.width = 64; c.height = 64;
+      const ctx = c.getContext('2d');
+      ctx.fillStyle = '#b98555';
+      ctx.fillRect(0, 0, 64, 64);
+      ctx.strokeStyle = 'rgba(84, 52, 26, 0.28)';
+      ctx.lineWidth = 2;
+      for (let y = 0; y < 64; y += 16) {
+        ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(64, y); ctx.stroke();
+      }
+      ctx.strokeStyle = 'rgba(255, 232, 198, 0.14)';
+      ctx.lineWidth = 1;
+      for (let i = 0; i < 14; i++) {
+        ctx.beginPath(); ctx.moveTo(0, i * 5); ctx.lineTo(64, i * 5 + 3); ctx.stroke();
+      }
+      const tex = new THREE.CanvasTexture(c);
+      tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+      tex.colorSpace = THREE.SRGBColorSpace;
+      return tex;
+    }
+    function makeGrassTexture() {
+      const c = document.createElement('canvas');
+      c.width = 64; c.height = 64;
+      const ctx = c.getContext('2d');
+      ctx.fillStyle = '#8ed16f';
+      ctx.fillRect(0, 0, 64, 64);
+      for (let i = 0; i < 90; i++) {
+        ctx.fillStyle = i % 2 === 0 ? 'rgba(116,184,82,0.45)' : 'rgba(176,226,132,0.35)';
+        ctx.fillRect((i * 19) % 64, (i * 29) % 64, 3, 5);
+      }
+      const tex = new THREE.CanvasTexture(c);
+      tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+      tex.repeat.set(6, 6);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      return tex;
+    }
+    function makeGlowTexture(hexColor = 'rgba(255, 214, 102, 1)') {
+      const c = document.createElement('canvas');
+      c.width = 64; c.height = 64;
+      const ctx = c.getContext('2d');
+      const g = ctx.createRadialGradient(32, 32, 2, 32, 32, 30);
+      g.addColorStop(0, hexColor);
+      g.addColorStop(0.45, 'rgba(255, 214, 102, 0.35)');
+      g.addColorStop(1, 'rgba(255, 214, 102, 0)');
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, 64, 64);
+      const tex = new THREE.CanvasTexture(c);
+      return tex;
+    }
+    const woodTex = makeWoodTexture();
+    const grassTex = makeGrassTexture();
+    const glowTex = makeGlowTexture();
+    const glowSprites = [];
+    function addGlowSprite(parent, x, y, z, scale = 1.6) {
+      const sm = new THREE.SpriteMaterial({
+        map: glowTex,
+        transparent: true,
+        opacity: 0.12,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false
+      });
+      const sp = new THREE.Sprite(sm);
+      sp.position.set(x, y, z);
+      sp.scale.set(scale, scale, 1);
+      parent.add(sp);
+      glowSprites.push(sp);
+    }
+
     // Helper Materials
     const mat = (color, extra = {}) => new THREE.MeshLambertMaterial({ color, flatShading: true, ...extra });
 
@@ -798,6 +983,13 @@
     ocean.rotation.x = -Math.PI / 2;
     ocean.position.y = -0.55;
     islandScene.add(ocean);
+    const foamRing = new THREE.Mesh(
+      new THREE.RingGeometry(ISLAND_RADIUS + 2.4, ISLAND_RADIUS + 3.4, 42),
+      new THREE.MeshBasicMaterial({ color: 0xe6f8ff, transparent: true, opacity: 0.65, side: THREE.DoubleSide })
+    );
+    foamRing.rotation.x = -Math.PI / 2;
+    foamRing.position.y = -0.49;
+    islandScene.add(foamRing);
 
     // Sand Beach
     const beach = new THREE.Mesh(
@@ -811,7 +1003,7 @@
     // Grass Base
     const grass = new THREE.Mesh(
       new THREE.CylinderGeometry(ISLAND_RADIUS - 1.8, ISLAND_RADIUS, 0.45, 36),
-      mat(0x8ed16f)
+      new THREE.MeshLambertMaterial({ map: grassTex, flatShading: true })
     );
     grass.position.y = -0.1;
     grass.receiveShadow = true;
@@ -854,7 +1046,11 @@
       const w = new THREE.Mesh(new THREE.BoxGeometry(1.0, 0.9, 0.16), winMat);
       w.position.set(wx, 1.8, 2.32);
       houseGroup.add(w);
+      addGlowSprite(houseGroup, wx, 1.8, 2.46, 1.5);
     });
+    const chimney = new THREE.Mesh(new THREE.BoxGeometry(0.65, 1.4, 0.65), mat(0xc25d42));
+    chimney.position.set(1.5, 4.4, -0.6);
+    houseGroup.add(chimney);
 
     houseGroup.position.set(0, 0.12, -2.5);
     islandScene.add(houseGroup);
@@ -886,7 +1082,7 @@
     // Wooden Fishing Pier (South)
     const pier = new THREE.Group();
     for (let i = 0; i < 8; i++) {
-      const plank = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.24, 1.05), mat(0xb07c4f));
+      const plank = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.24, 1.05), new THREE.MeshLambertMaterial({ map: woodTex, flatShading: true }));
       plank.position.set(0, 0.12, i * 1.15);
       plank.receiveShadow = true;
       pier.add(plank);
@@ -910,6 +1106,7 @@
       const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.28, 8, 8), lampMat);
       bulb.position.y = 2.9;
       g.add(pole, bulb);
+      addGlowSprite(g, 0, 2.9, 0, 1.85);
       g.position.set(lx, 0.12, lz);
       islandScene.add(g);
     });
@@ -948,31 +1145,66 @@
       trees.push({ x, z, group: tg, hasFruit, fruitMeshes, cooldown: 0 });
     });
 
-    // Flowers (decor)
+    // Flowers (B-03 InstancedMesh: 60 flowers in 1 Draw Call!)
     const flowerColors = [0xff8fab, 0xffd166, 0xffffff, 0x90dbf4];
-    for (let i = 0; i < 36; i++) {
-      const ang = Math.random() * Math.PI * 2;
+    const flowerGeo = new THREE.DodecahedronGeometry(0.19, 0);
+    const flowerMat = new THREE.MeshLambertMaterial({ flatShading: true });
+    const flowerTransforms = [];
+    for (let i = 0; i < 60; i++) {
+      const ang = (i / 60) * Math.PI * 2 + (Math.random() - 0.5) * 0.2;
       const rad = 5 + Math.random() * 14.5;
       const fx = Math.cos(ang) * rad;
       const fz = Math.sin(ang) * rad;
       if (Math.hypot(fx, fz + 2.5) < 4.5 || Math.hypot(fx - 10.5, fz + 0.5) < 3.5) continue;
-      const fl = new THREE.Mesh(new THREE.SphereGeometry(0.18, 6, 6), mat(flowerColors[i % flowerColors.length]));
-      fl.position.set(fx, 0.22, fz);
-      islandScene.add(fl);
+      flowerTransforms.push({ x: fx, z: fz, s: 0.75 + Math.random() * 0.55, c: flowerColors[i % flowerColors.length] });
     }
+    const flowerInst = new THREE.InstancedMesh(flowerGeo, flowerMat, flowerTransforms.length);
+    const dummyObj = new THREE.Object3D();
+    const tmpColor = new THREE.Color();
+    flowerTransforms.forEach((ft, idx) => {
+      dummyObj.position.set(ft.x, 0.22, ft.z);
+      dummyObj.scale.setScalar(ft.s);
+      dummyObj.rotation.set(0, Math.random() * Math.PI, 0);
+      dummyObj.updateMatrix();
+      flowerInst.setMatrixAt(idx, dummyObj.matrix);
+      tmpColor.setHex(ft.c);
+      flowerInst.setColorAt(idx, tmpColor);
+    });
+    flowerInst.instanceMatrix.needsUpdate = true;
+    if (flowerInst.instanceColor) flowerInst.instanceColor.needsUpdate = true;
+    islandScene.add(flowerInst);
+
+    // Lightweight Puffy Clouds for Flight Scenery
+    const clouds = [];
+    const cloudMat = mat(0xffffff);
+    [[-16, 13, -14], [14, 15, -10], [-10, 14, 14], [18, 12.5, 12], [0, 16, -20]].forEach(([cx, cy, cz]) => {
+      const cg = new THREE.Group();
+      const b1 = new THREE.Mesh(new THREE.DodecahedronGeometry(2.2, 0), cloudMat);
+      const b2 = new THREE.Mesh(new THREE.DodecahedronGeometry(1.6, 0), cloudMat);
+      b2.position.set(1.8, -0.2, 0.2);
+      const b3 = new THREE.Mesh(new THREE.DodecahedronGeometry(1.4, 0), cloudMat);
+      b3.position.set(-1.7, -0.3, -0.2);
+      cg.add(b1, b2, b3);
+      cg.position.set(cx, cy, cz);
+      islandScene.add(cg);
+      clouds.push(cg);
+    });
 
     // Pickups (Shells & Star Fragments)
     const pickupDefs = [
       { type: 'shell', x: -16, z: 14 }, { type: 'shell', x: -11, z: 18 },
       { type: 'shell', x: 9, z: 19 }, { type: 'shell', x: 18, z: 11 },
       { type: 'star', x: -5, z: -8 }, { type: 'star', x: 6, z: 6 },
-      { type: 'star', x: -12, z: 2 }
+      { type: 'star', x: -12, z: 2 },
+      { type: 'star', x: 0, z: 8, y: 6.5 },
+      { type: 'star', x: 10, z: -6, y: 8.5 },
+      { type: 'star', x: -11, z: -9, y: 7.5 }
     ];
     pickupDefs.forEach(p => {
       const mesh = p.type === 'shell'
         ? new THREE.Mesh(new THREE.ConeGeometry(0.32, 0.28, 6), mat(0xffd6e0))
         : new THREE.Mesh(new THREE.OctahedronGeometry(0.36, 0), new THREE.MeshStandardMaterial({ color: 0xffe066, emissive: 0xffc300, emissiveIntensity: 0.5 }));
-      mesh.position.set(p.x, p.type === 'shell' ? 0.25 : 0.65, p.z);
+      mesh.position.set(p.x, p.y !== undefined ? p.y : (p.type === 'shell' ? 0.25 : 0.65), p.z);
       islandScene.add(mesh);
       pickups.push({ ...p, mesh, collected: false, respawn: 0 });
     });
@@ -1109,6 +1341,39 @@
     hatGroup.position.set(0, 1.54, 0);
     playerVisual.add(hatGroup);
 
+    // 3D Wings (back equipment)
+    const wingsGroup = new THREE.Group();
+    wingsGroup.position.set(0, 0.72, -0.32);
+    const wingLeftPivot = new THREE.Group();
+    const wingRightPivot = new THREE.Group();
+    wingsGroup.add(wingLeftPivot, wingRightPivot);
+    playerVisual.add(wingsGroup);
+
+    function applyWings() {
+      wingLeftPivot.clear();
+      wingRightPivot.clear();
+      if (state.equippedWing === 'feather') {
+        const wMat = mat(0xffffff);
+        const wAccent = mat(0xdbeafe);
+        const lMain = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.42, 0.1), wMat);
+        lMain.position.set(-0.58, 0.12, 0);
+        lMain.rotation.z = 0.2;
+        const lTip = new THREE.Mesh(new THREE.BoxGeometry(0.65, 0.26, 0.08), wAccent);
+        lTip.position.set(-1.1, 0.28, -0.02);
+        lTip.rotation.z = 0.35;
+        wingLeftPivot.add(lMain, lTip);
+
+        const rMain = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.42, 0.1), wMat);
+        rMain.position.set(0.58, 0.12, 0);
+        rMain.rotation.z = -0.2;
+        const rTip = new THREE.Mesh(new THREE.BoxGeometry(0.65, 0.26, 0.08), wAccent);
+        rTip.position.set(1.1, 0.28, -0.02);
+        rTip.rotation.z = -0.35;
+        wingRightPivot.add(rMain, rTip);
+      }
+    }
+    applyWings();
+
     function applyHat() {
       hatGroup.clear();
       const id = state.equippedHat;
@@ -1159,6 +1424,7 @@
       islandAmb.color.setHex(p.amb);
       islandAmb.intensity = p.ambInt;
       glowMaterials.forEach(m => m.emissiveIntensity = p.glow);
+      glowSprites.forEach(s => s.material.opacity = state.timeMode === 0 ? 0.1 : state.timeMode === 1 ? 0.35 : 0.72);
       updateUI();
     }
     applyTimePreset();
@@ -1173,6 +1439,7 @@
       SFX.door();
       $('fade-overlay').classList.add('show');
       setTimeout(() => {
+        if (isFlying) stopFlying(true);
         state.scene = target;
         if (target === 'island') {
           state.px = HOUSE_DOOR_POS.x;
@@ -1283,13 +1550,73 @@
 
     let vy = 0;
     let onGround = true;
+    let isFlying = false;
+    let holdAscend = false;
+    let holdDescend = false;
+    const MAX_FLY_Y = 12.5;
+
+    function startFlying() {
+      if (state.scene !== 'island' || state.equippedWing === 'none' || fishPhase !== 'idle') return;
+      isFlying = true;
+      onGround = false;
+      vy = 0;
+      $('btn-fly').classList.add('flying');
+      $('btn-fly').textContent = '降';
+      $('btn-jump').textContent = '上升';
+      $('btn-descend').classList.add('show');
+      $('flight-badge').classList.add('show');
+      SFX.flap();
+      if (player.position.y < 1.2) player.position.y = 1.6;
+    }
+
+    function stopFlying(forceLand = false) {
+      isFlying = false;
+      holdAscend = false;
+      holdDescend = false;
+      $('btn-fly').classList.remove('flying');
+      $('btn-fly').textContent = '飛';
+      $('btn-jump').textContent = '跳';
+      $('btn-descend').classList.remove('show');
+      $('flight-badge').classList.remove('show');
+      wingLeftPivot.rotation.y = 0;
+      wingRightPivot.rotation.y = 0;
+      if (forceLand && state.scene === 'island') {
+        const d = Math.hypot(player.position.x, player.position.z);
+        if (d > ISLAND_RADIUS - 0.8) {
+          player.position.x = (player.position.x / d) * (ISLAND_RADIUS - 1.2);
+          player.position.z = (player.position.z / d) * (ISLAND_RADIUS - 1.2);
+        }
+        player.position.y = 0.12;
+        onGround = true;
+        vy = 0;
+      }
+    }
+
     function triggerJump() {
+      if (isFlying) { holdAscend = true; return; }
       if (!onGround) return;
       vy = 6.2;
       onGround = false;
       SFX.jump();
     }
-    $('btn-jump').addEventListener('pointerdown', (e) => { e.preventDefault(); ensureAudio(); triggerJump(); });
+
+    $('btn-fly').addEventListener('pointerdown', (e) => {
+      e.preventDefault(); ensureAudio();
+      if (isFlying) stopFlying(false); else startFlying();
+    });
+    $('btn-jump').addEventListener('pointerdown', (e) => {
+      e.preventDefault(); ensureAudio();
+      if (isFlying) { holdAscend = true; SFX.flap(); } else triggerJump();
+    });
+    $('btn-jump').addEventListener('pointerup', () => { holdAscend = false; });
+    $('btn-jump').addEventListener('pointercancel', () => { holdAscend = false; });
+    $('btn-jump').addEventListener('pointerleave', () => { holdAscend = false; });
+
+    $('btn-descend').addEventListener('pointerdown', (e) => { e.preventDefault(); holdDescend = true; });
+    $('btn-descend').addEventListener('pointerup', () => { holdDescend = false; });
+    $('btn-descend').addEventListener('pointercancel', () => { holdDescend = false; });
+    $('btn-descend').addEventListener('pointerleave', () => { holdDescend = false; });
+
     $('btn-interact').addEventListener('pointerdown', (e) => { e.preventDefault(); ensureAudio(); triggerInteract(); });
 
     // Top Buttons
@@ -1345,7 +1672,8 @@
         if (Math.hypot(px - n.x, pz - n.z) < 2.4) return { kind: 'npc', data: n, label: `與 ${n.name} 對話` };
       }
       for (const p of pickups) {
-        if (!p.collected && Math.hypot(px - p.x, pz - p.z) < 2.0) {
+        const py = p.y !== undefined ? p.y : (p.type === 'shell' ? 0.25 : 0.65);
+        if (!p.collected && Math.hypot(px - p.x, player.position.y + 0.8 - py, pz - p.z) < 2.5) {
           return { kind: 'pickup', data: p, label: p.type === 'shell' ? '撿起貝殼' : '撿起星星碎片' };
         }
       }
@@ -1477,21 +1805,29 @@
           nx = Math.max(-4.3, Math.min(4.3, nx));
           nz = Math.max(-3.3, Math.min(3.6, nz));
         } else {
-          // Pier bounds vs circular island bounds
-          const onPier = Math.abs(nx) < 1.25 && nz > 19.0 && nz < 28.4;
           const dist = Math.hypot(nx, nz);
-          if (!onPier && dist > ISLAND_RADIUS - 0.6) {
-            nx = (nx / dist) * (ISLAND_RADIUS - 0.6);
-            nz = (nz / dist) * (ISLAND_RADIUS - 0.6);
-          }
-          for (const c of colliders) {
-            const dx = nx - c.x;
-            const dz = nz - c.z;
-            const d = Math.hypot(dx, dz);
-            const minDist = c.r + 0.5;
-            if (d < minDist && d > 0.001) {
-              nx = c.x + (dx / d) * minDist;
-              nz = c.z + (dz / d) * minDist;
+          if (isFlying) {
+            const FLY_WORLD_RADIUS = 38;
+            if (dist > FLY_WORLD_RADIUS) {
+              nx = (nx / dist) * FLY_WORLD_RADIUS;
+              nz = (nz / dist) * FLY_WORLD_RADIUS;
+            }
+          } else {
+            // Pier bounds vs circular island bounds
+            const onPier = Math.abs(nx) < 1.25 && nz > 19.0 && nz < 28.4;
+            if (!onPier && dist > ISLAND_RADIUS - 0.6) {
+              nx = (nx / dist) * (ISLAND_RADIUS - 0.6);
+              nz = (nz / dist) * (ISLAND_RADIUS - 0.6);
+            }
+            for (const c of colliders) {
+              const dx = nx - c.x;
+              const dz = nz - c.z;
+              const d = Math.hypot(dx, dz);
+              const minDist = c.r + 0.5;
+              if (d < minDist && d > 0.001) {
+                nx = c.x + (dx / d) * minDist;
+                nz = c.z + (dz / d) * minDist;
+              }
             }
           }
         }
@@ -1506,12 +1842,33 @@
         }
       }
 
-      // Gravity & Jump (keep player.position.y stable while walking)
+      // Gravity, Jump & Flight Physics
       const groundY = state.scene === 'house' ? 0 : 0.12;
-      if (!onGround || player.position.y > groundY) {
+      if (isFlying && state.scene === 'island') {
+        const upPressed = holdAscend || keys['Space'];
+        const downPressed = holdDescend || keys['ShiftLeft'] || keys['KeyQ'];
+        if (upPressed) player.position.y += 5.5 * dt;
+        else if (downPressed) player.position.y -= 5.5 * dt;
+        else player.position.y += Math.sin(now * 0.004) * 0.008;
+        player.position.y = Math.max(groundY + 0.25, Math.min(MAX_FLY_Y, player.position.y));
+        const flapAngle = Math.sin(now * (upPressed ? 0.022 : 0.01)) * 0.55;
+        wingLeftPivot.rotation.y = -flapAngle;
+        wingRightPivot.rotation.y = flapAngle;
+        playerVisual.position.y = 0;
+        $('ui-alt').textContent = (player.position.y - groundY).toFixed(1);
+        if (downPressed && player.position.y <= groundY + 0.3) {
+          stopFlying(true);
+        }
+      } else if (!onGround || player.position.y > groundY) {
         vy -= 18 * dt;
         player.position.y += vy * dt;
         if (player.position.y <= groundY) {
+          const dist = Math.hypot(player.position.x, player.position.z);
+          if (state.scene === 'island' && dist > ISLAND_RADIUS - 0.8) {
+            player.position.x = (player.position.x / dist) * (ISLAND_RADIUS - 1.2);
+            player.position.z = (player.position.z / dist) * (ISLAND_RADIUS - 1.2);
+            showToast('🌊 飛回沙灘安全降落了！');
+          }
           player.position.y = groundY;
           vy = 0;
           onGround = true;
@@ -1563,7 +1920,8 @@
           if (p.respawn <= 0) { p.collected = false; p.mesh.visible = true; }
         } else if (p.type === 'star') {
           p.mesh.rotation.y += dt * 1.4;
-          p.mesh.position.y = 0.65 + Math.sin(now * 0.003 + p.x) * 0.1;
+          const baseY = p.y !== undefined ? p.y : 0.65;
+          p.mesh.position.y = baseY + Math.sin(now * 0.003 + p.x) * 0.18;
         }
       });
       trees.forEach(t => {
@@ -1577,6 +1935,16 @@
       npcs.forEach(n => {
         n.group.position.y = 0.12 + Math.abs(Math.sin(now * 0.002 + n.phase)) * 0.06;
       });
+
+      // Foam & Cloud gentle animation (C-03)
+      if (state.scene === 'island') {
+        const fs = 1 + Math.sin(now * 0.002) * 0.018;
+        foamRing.scale.set(fs, fs, 1);
+        clouds.forEach((c, i) => {
+          c.position.x += (0.28 + i * 0.05) * dt;
+          if (c.position.x > 34) c.position.x = -34;
+        });
+      }
 
       // Rain animation
       if (state.weather === 'rain' && state.scene === 'island') {
@@ -1598,13 +1966,21 @@
         hint.classList.remove('show');
       }
 
-      // Camera Follow (frame-rate independent smooth damping, locked target Y)
-      const camOffsetY = state.scene === 'house' ? 5.6 : 7.8;
-      const camOffsetZ = state.scene === 'house' ? 6.8 : 9.8;
+      // Camera Follow (frame-rate independent smooth damping + flight zoom-out)
+      const alt = Math.max(0, player.position.y - groundY);
+      const camOffsetY = state.scene === 'house' ? 5.6 : (7.8 + (isFlying ? alt * 0.35 + 2.2 : 0));
+      const camOffsetZ = state.scene === 'house' ? 6.8 : (9.8 + (isFlying ? alt * 0.45 + 3.2 : 0));
+      const lookY = isFlying ? player.position.y + 0.4 : groundY + 0.8;
       const smooth = 1 - Math.exp(-10 * dt);
-      const targetPos = new THREE.Vector3(player.position.x, groundY + camOffsetY, player.position.z + camOffsetZ);
+      const targetPos = new THREE.Vector3(player.position.x, (isFlying ? player.position.y : groundY) + camOffsetY, player.position.z + camOffsetZ);
       camera.position.lerp(targetPos, smooth);
-      camera.lookAt(player.position.x, groundY + 0.8, player.position.z);
+      camera.lookAt(player.position.x, lookY, player.position.z);
+
+      // Adaptive Resolution Guard (B-04): lower pixelRatio gently if sustained low FPS
+      if (dt > 0.036 && currentPixelRatio > 0.85) {
+        currentPixelRatio = Math.max(0.85, currentPixelRatio - 0.1 * dt);
+        renderer.setPixelRatio(currentPixelRatio);
+      }
 
       renderer.render(state.scene === 'house' ? houseScene : islandScene, camera);
     }

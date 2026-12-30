@@ -1,0 +1,432 @@
+import * as THREE from 'three';
+import {
+  mat, sharedBarkMat, glowTex, makeContactShadow, makeCreature, buildCraftMesh, PALETTES
+} from '../js/state-audio.js';
+
+export const ISLAND_RADIUS = 44;
+export const HOUSE_DOOR_POS = { x: 0, z: -1.2 };
+export const CAVE_DOOR_POS = { x: -12, z: -14 };
+export const PIER_FISH_POS = { x: 0, z: 22.8 };
+
+const TIME_PRESETS = [
+  { sky: 0x87ceeb, fog: 0xbde8f7, sun: 0xfff7dc, sunInt: 1.25, amb: 0xdff2ff, ambInt: 0.78, glow: 0.15 },
+  { sky: 0xf4a261, fog: 0xf7c69c, sun: 0xffc68f, sunInt: 1.05, amb: 0xf2d6e6, ambInt: 0.68, glow: 0.75 },
+  { sky: 0x1b2442, fog: 0x283358, sun: 0xaec4ff, sunInt: 0.6, amb: 0x5c689c, ambInt: 0.62, glow: 1.5 }
+];
+
+export function createIslandScene({ state, switchScene, showDialog, openShop, showToast, updateUI, saveState, sfx, spawnBurst, unlockDex }) {
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color(0x87ceeb);
+  scene.fog = new THREE.Fog(0xbde8f7, 36, 110);
+
+  const ambLight = new THREE.AmbientLight(0xdff2ff, 0.78);
+  scene.add(ambLight);
+
+  const sunLight = new THREE.DirectionalLight(0xfff7dc, 1.25);
+  sunLight.position.set(16, 26, 12);
+  sunLight.castShadow = true;
+  sunLight.shadow.mapSize.set(1024, 1024);
+  scene.add(sunLight);
+
+  const glowMaterials = [];
+  const glowSprites = [];
+  function addGlowSprite(parent, x, y, z, scale = 1.6) {
+    const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, transparent: true, opacity: 0.2, depthWrite: false, blending: THREE.AdditiveBlending }));
+    sp.position.set(x, y, z); sp.scale.set(scale, scale, 1);
+    parent.add(sp); glowSprites.push(sp);
+  }
+
+  // 海面與草地
+  const sea = new THREE.Mesh(new THREE.PlaneGeometry(240, 240), mat(0x4ea8de, 0.35));
+  sea.rotation.x = -Math.PI / 2; sea.position.y = -0.55; scene.add(sea);
+
+  const grassMat = mat(0x8ed16f, 0.92);
+  const sandMat = mat(0xf7e7b8, 0.95);
+  const pathMat = mat(0xf2e2c4, 0.9);
+  const roofMat = mat(0xe07a5f, 0.8);
+
+  const sandDisc = new THREE.Mesh(new THREE.CylinderGeometry(ISLAND_RADIUS + 2.5, ISLAND_RADIUS + 4, 0.7, 40), sandMat);
+  sandDisc.position.y = -0.22; scene.add(sandDisc);
+
+  const grassDisc = new THREE.Mesh(new THREE.CylinderGeometry(ISLAND_RADIUS - 1.2, ISLAND_RADIUS, 0.65, 40), grassMat);
+  grassDisc.position.y = -0.14; grassDisc.receiveShadow = true; scene.add(grassDisc);
+
+  // 路徑與碼頭
+  const mainPath = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.06, 23), pathMat);
+  mainPath.position.set(0, 0.21, 9.5); scene.add(mainPath);
+
+  const pier = new THREE.Mesh(new THREE.BoxGeometry(4.2, 0.24, 9.5), sharedBarkMat);
+  pier.position.set(0, 0.05, 22.5); scene.add(pier);
+
+  // 小屋外觀（入口）
+  const houseGroup = new THREE.Group();
+  const walls = new THREE.Mesh(new THREE.BoxGeometry(5.6, 3.0, 4.6), mat(0xfff5e4));
+  walls.position.y = 1.5; walls.castShadow = true;
+  const roof = new THREE.Mesh(new THREE.ConeGeometry(4.4, 2.4, 4), roofMat);
+  roof.position.y = 4.1; roof.rotation.y = Math.PI / 4; roof.castShadow = true;
+  const door = new THREE.Mesh(new THREE.BoxGeometry(1.15, 1.85, 0.2), sharedBarkMat);
+  door.position.set(0, 0.92, 2.32);
+  houseGroup.add(walls, roof, door);
+  houseGroup.position.set(0, 0.16, -4.4); scene.add(houseGroup);
+
+  // 洞穴入口（切換到 scene-cave.js）
+  const caveGroup = new THREE.Group();
+  const caveRock = new THREE.Mesh(new THREE.DodecahedronGeometry(3.0, 1), mat(0x6c7a89, 0.95));
+  caveRock.scale.set(1.25, 0.95, 0.95); caveRock.position.y = 1.3;
+  const caveMouth = new THREE.Mesh(new THREE.CylinderGeometry(1.15, 1.15, 0.25, 16), mat(0x11151c));
+  caveMouth.rotation.x = Math.PI / 2; caveMouth.position.set(0, 1.0, 2.2);
+  caveGroup.add(caveRock, caveMouth);
+  caveGroup.position.set(CAVE_DOOR_POS.x, 0.12, CAVE_DOOR_POS.z); scene.add(caveGroup);
+
+  // 鈴鈴小舖帳篷
+  const shopTent = new THREE.Mesh(new THREE.ConeGeometry(2.8, 2.6, 4), mat(0xf4a261));
+  shopTent.position.set(10.5, 1.4, 0.5); shopTent.rotation.y = Math.PI / 4; scene.add(shopTent);
+
+  // 路燈
+  const lampMat = new THREE.MeshStandardMaterial({ color: 0xfff0b3, emissive: 0xffd166, emissiveIntensity: 0.2 });
+  glowMaterials.push(lampMat);
+  [[-3.2, 2.2], [3.2, 2.2], [8.2, 2.8], [-2.0, 14.0], [2.0, 14.0]].forEach(([lx, lz]) => {
+    const g = new THREE.Group();
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.11, 2.8, 6), mat(0x4a5568)); pole.position.y = 1.4;
+    const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.28, 8, 8), lampMat); bulb.position.y = 2.9;
+    g.add(pole, bulb); addGlowSprite(g, 0, 2.9, 0, 1.85);
+    g.position.set(lx, 0.12, lz); scene.add(g);
+  });
+
+  // 果樹與松樹
+  const trees = [];
+  [[-9, -6, true], [-14, -1, true], [-11, 6, false], [12, -10, false], [15, 5, true], [13, 12, true], [-24, -18, true], [24, -18, false]].forEach(([x, z, hasFruit]) => {
+    const tg = new THREE.Group();
+    const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.26, 0.45, 2.0, 8), sharedBarkMat);
+    trunk.position.y = 1.0; trunk.castShadow = true; tg.add(trunk);
+    const foliage = new THREE.Mesh(
+      hasFruit ? new THREE.SphereGeometry(1.5, 14, 12) : new THREE.ConeGeometry(1.75, 3.2, 9),
+      mat(hasFruit ? 0x62b65a : 0x2f6647, 0.9)
+    );
+    foliage.position.y = hasFruit ? 2.85 : 3.1; foliage.castShadow = true; tg.add(foliage);
+    const fruitMeshes = [];
+    if (hasFruit) {
+      [[0.9, 2.5, 1.0], [-0.9, 2.7, 0.9], [0.1, 2.2, -1.1]].forEach(([fx, fy, fz]) => {
+        const a = new THREE.Mesh(new THREE.SphereGeometry(0.23, 8, 8), mat(0xe63946, 0.4));
+        a.position.set(fx, fy, fz); tg.add(a); fruitMeshes.push(a);
+      });
+    }
+    tg.position.set(x, 0.12, z); scene.add(tg);
+    const ts = makeContactShadow(1.3); ts.position.set(x, 0.14, z); scene.add(ts);
+    trees.push({ x, z, group: tg, hasFruit, fruitMeshes, cooldown: 0, hits: 0, shakeT: 0, respawn: 0 });
+  });
+
+  // 木頭與石頭節點
+  const woodNodes = [[-16, -2], [-22, 10], [18, 16], [22, -18]].map(([wx, wz]) => {
+    const g = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.36, 0.9, 8), sharedBarkMat);
+    g.position.set(wx, 0.55, wz); scene.add(g);
+    return { x: wx, z: wz, group: g, cooldown: 0 };
+  });
+  const rockNodes = [[14, 18], [-26, 2], [26, -8]].map(([rx, rz]) => {
+    const g = new THREE.Mesh(new THREE.DodecahedronGeometry(0.72, 1), mat(0x9aa5b1));
+    g.scale.set(1.2, 0.78, 1.0); g.position.set(rx, 0.55, rz); scene.add(g);
+    return { x: rx, z: rz, group: g, cooldown: 0, hits: 0, shakeT: 0 };
+  });
+
+  // 蝴蝶
+  const bugNodes = [[-6, 8], [12, 6], [-18, 14], [20, -2]].map(([bx, bz], i) => {
+    const g = new THREE.Group();
+    const wMat = new THREE.MeshBasicMaterial({ color: [0xff8fab, 0xffe066, 0x90dbf4, 0xc77dff][i % 4], side: THREE.DoubleSide });
+    const wL = new THREE.Mesh(new THREE.CircleGeometry(0.24, 6), wMat); wL.position.x = -0.18;
+    const wR = wL.clone(); wR.position.x = 0.18;
+    g.add(wL, wR); g.position.set(bx, 1.5, bz); scene.add(g);
+    return { x: bx, z: bz, homeX: bx, homeZ: bz, group: g, wL, wR, cooldown: 0, phase: Math.random() * 6 };
+  });
+
+  // 撿拾物（貝殼、星星）
+  const pickups = [
+    { type: 'shell', x: -16, z: 14 }, { type: 'shell', x: 18, z: 34 },
+    { type: 'star', x: -5, z: -8 }, { type: 'star', x: 6, z: 6 },
+    { type: 'star', x: 0, z: 16, y: 6.5 }, { type: 'star', x: 18, z: -14, y: 8.5 }
+  ].map(p => {
+    const mesh = p.type === 'shell'
+      ? new THREE.Mesh(new THREE.ConeGeometry(0.32, 0.28, 6), mat(0xffd6e0))
+      : new THREE.Mesh(new THREE.OctahedronGeometry(0.36, 0), new THREE.MeshStandardMaterial({ color: 0xffe066, emissive: 0xffc300, emissiveIntensity: 0.5 }));
+    mesh.position.set(p.x, p.y ?? (p.type === 'shell' ? 0.25 : 0.65), p.z); scene.add(mesh);
+    return { ...p, mesh, collected: false, respawn: 0 };
+  });
+
+  // 5 位 NPC
+  const npcs = [
+    { id: 'duck', name: '小黃鴨 呱呱', x: -4.2, z: 6.2, wanderR: 8.0, canWander: true },
+    { id: 'bunny', name: '奶油兔 露露', x: 6.8, z: -2.2, wanderR: 9.0, canWander: true },
+    { id: 'fox', name: '小狐狸 鈴鈴（店主）', x: 10.5, z: 1.8, wanderR: 1.5, canWander: false },
+    { id: 'penguin', name: '胖企鵝 企鵝', x: -12.0, z: 20.0, wanderR: 9.0, canWander: true },
+    { id: 'dino', name: '小恐龍 咚咚', x: 16.0, z: -12.0, wanderR: 9.0, canWander: true }
+  ].map(n => {
+    const g = makeCreature(n.id); g.position.set(n.x, 0.12, n.z); scene.add(g);
+    const ns = makeContactShadow(0.68); ns.position.set(n.x, 0.14, n.z); scene.add(ns);
+    return { ...n, group: g, shadow: ns, homeX: n.x, homeZ: n.z, targetX: n.x, targetZ: n.z, waitTimer: 1.5, phase: Math.random() * 6 };
+  });
+
+  // 流星許願
+  const wishStarMesh = new THREE.Mesh(new THREE.OctahedronGeometry(0.65, 0), new THREE.MeshStandardMaterial({ color: 0xfff3b0, emissive: 0xffd166, emissiveIntensity: 1.2 }));
+  wishStarMesh.visible = false; scene.add(wishStarMesh);
+  let wishActive = false, wishTimer = 10;
+
+  // 雙層海浪泡沫與捲浪
+  const foamRing = new THREE.Mesh(new THREE.RingGeometry(ISLAND_RADIUS - 0.6, ISLAND_RADIUS + 2.2, 48), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.45, side: THREE.DoubleSide }));
+  foamRing.rotation.x = -Math.PI / 2; foamRing.position.y = -0.06; scene.add(foamRing);
+  const foamRingOuter = new THREE.Mesh(new THREE.RingGeometry(ISLAND_RADIUS + 2.5, ISLAND_RADIUS + 4.8, 48), new THREE.MeshBasicMaterial({ color: 0xe0f7ff, transparent: true, opacity: 0.25, side: THREE.DoubleSide }));
+  foamRingOuter.rotation.x = -Math.PI / 2; foamRingOuter.position.y = -0.14; scene.add(foamRingOuter);
+
+  const rollingWaveMat = new THREE.MeshBasicMaterial({ color: 0xbfefff, transparent: true, opacity: 0.45, side: THREE.DoubleSide });
+  const rollingWave = new THREE.Mesh(new THREE.RingGeometry(ISLAND_RADIUS + 1.2, ISLAND_RADIUS + 6.5, 48), rollingWaveMat);
+  rollingWave.rotation.x = -Math.PI / 2; rollingWave.position.y = -0.52; scene.add(rollingWave);
+
+  // 煙囪煙霧池
+  const smokePool = Array.from({ length: 6 }, (_, i) => {
+    const m = new THREE.Mesh(new THREE.SphereGeometry(0.32, 8, 8), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.5 }));
+    m.position.set(1.5, 5.15, -0.6);
+    m.userData = { age: i * 0.45, life: 2.8 };
+    scene.add(m);
+    return m;
+  });
+
+  let wishLife = 0;
+
+
+  // 釣魚浮標
+  const bobber = new THREE.Mesh(new THREE.SphereGeometry(0.22, 8, 8), mat(0xe63946));
+  bobber.visible = false; scene.add(bobber);
+  let fishPhase = 'idle', fishTimer = 0;
+
+  // 擺設群組
+  const placedGroup = new THREE.Group();
+  scene.add(placedGroup);
+  function rebuildPlacedItems() {
+    placedGroup.clear();
+    (state.placedItems || []).filter(it => it.scene === 'island').forEach(it => {
+      const m = buildCraftMesh(it.type); m.position.set(it.x, 0.12, it.z); placedGroup.add(m);
+    });
+  }
+  rebuildPlacedItems();
+
+  function applyPalette(themeId) {
+    const p = PALETTES.find(x => x.id === themeId) || PALETTES[0];
+    state.paletteTheme = p.id;
+    grassMat.color.setHex(p.grass); pathMat.color.setHex(p.path); sandMat.color.setHex(p.sand); roofMat.color.setHex(p.roof);
+    saveState(); showToast(`🎨 已切換島嶼配色：${p.name}`);
+  }
+
+  function applyTimePreset() {
+    const pr = TIME_PRESETS[state.timeMode % 3];
+    scene.background.setHex(pr.sky); scene.fog.color.setHex(pr.fog);
+    sunLight.color.setHex(pr.sun); sunLight.intensity = pr.sunInt;
+    ambLight.color.setHex(pr.amb); ambLight.intensity = pr.ambInt;
+    glowMaterials.forEach(m => { m.emissiveIntensity = pr.glow; });
+    glowSprites.forEach(sp => { sp.material.opacity = Math.min(0.82, pr.glow * 0.45); });
+    updateUI();
+  }
+  applyTimePreset();
+
+  function startOrReelFishing(player) {
+    if (fishPhase === 'idle') {
+      fishPhase = 'waiting'; fishTimer = 1.6 + Math.random() * 2.2;
+      bobber.position.set(PIER_FISH_POS.x, -0.35, PIER_FISH_POS.z + 2.4); bobber.visible = true;
+      const b = document.getElementById('fish-banner');
+      b.textContent = '🎣 等待魚兒上鉤...'; b.classList.remove('bite'); b.style.display = 'block';
+      sfx.splash();
+    } else if (fishPhase === 'waiting') {
+      fishPhase = 'idle'; bobber.visible = false;
+      document.getElementById('fish-banner').style.display = 'none';
+      showToast('太早拉竿了，魚兒嚇跑了！');
+    } else {
+      fishPhase = 'idle'; bobber.visible = false;
+      document.getElementById('fish-banner').style.display = 'none';
+      const r = Math.random();
+      if (state.weather === 'rain' && r < 0.35) { state.fishSalmon++; unlockDex('fish', 'rain_eel', '🌈 雨虹鰻魚'); showToast('🎉 雨天限定！釣到雨虹鰻魚！'); }
+      else if ((state.timeMode === 2 || state.weather === 'rain') && r < 0.62) { state.fishStar++; unlockDex('fish', 'star_fish', '🌟 發光海星'); showToast('✨ 釣到發光海星！'); }
+      else if (r < 0.8) { state.fishSalmon++; unlockDex('fish', 'salmon', '🐠 鮭魚'); showToast('🎉 釣到鮭魚！'); }
+      else { state.fishSmall++; unlockDex('fish', 'small', '🐟 小魚'); showToast('🎉 釣到小魚！'); }
+      sfx.pick(); saveState(); updateUI();
+    }
+  }
+
+  function getNearestTarget(player) {
+    const px = player.position.x, pz = player.position.z;
+    if (wishActive && state.timeMode === 2) return { kind: 'wish', label: '🌠 向流星許願！' };
+    if (fishPhase !== 'idle') return { kind: 'fish', label: fishPhase === 'bite' ? '立刻收竿！' : '收起釣竿' };
+    if (Math.hypot(px - HOUSE_DOOR_POS.x, pz - HOUSE_DOOR_POS.z) < 2.2) return { kind: 'enterHouse', label: '🚪 進入小屋' };
+    if (Math.hypot(px - CAVE_DOOR_POS.x, pz - (CAVE_DOOR_POS.z + 2.2)) < 2.4) return { kind: 'enterCave', label: '⛏️ 進入地下洞穴' };
+    if (Math.hypot(px - PIER_FISH_POS.x, pz - PIER_FISH_POS.z) < 2.4) return { kind: 'fish', label: '🎣 在碼頭釣魚' };
+
+    for (const n of npcs) if (Math.hypot(px - n.x, pz - n.z) < 2.4) return { kind: 'npc', data: n, label: `與 ${n.name} 對話` };
+    for (const p of pickups) {
+      const py = p.y ?? (p.type === 'shell' ? 0.25 : 0.65);
+      if (!p.collected && Math.hypot(px - p.x, player.position.y + 0.8 - py, pz - p.z) < 2.5) return { kind: 'pickup', data: p, label: p.type === 'shell' ? '撿起貝殼' : '撿起星星碎片' };
+    }
+    for (const t of trees) if (t.respawn <= 0 && Math.hypot(px - t.x, pz - t.z) < 2.7) return { kind: 'tree', data: t, label: t.hasFruit ? '搖樹/砍樹' : '搖晃樹木' };
+    for (const w of woodNodes) if (w.cooldown <= 0 && Math.hypot(px - w.x, pz - w.z) < 2.3) return { kind: 'wood', data: w, label: '撿起木頭' };
+    for (const r of rockNodes) if (r.cooldown <= 0 && Math.hypot(px - r.x, pz - r.z) < 2.5) return { kind: 'rock', data: r, label: '敲擊石頭' };
+    for (const b of bugNodes) if (b.cooldown <= 0 && Math.hypot(px - b.x, pz - b.z) < 2.4) return { kind: 'bug', data: b, label: '捕捉蝴蝶' };
+    return null;
+  }
+
+  function interact(target, player) {
+    if (target.kind === 'enterHouse') return switchScene('house', new THREE.Vector3(0, 0.16, 2.8), '進入溫馨小屋...');
+    if (target.kind === 'enterCave') return switchScene('cave', new THREE.Vector3(0, 0.16, 5.2), '潛入地下洞穴...');
+    if (target.kind === 'fish') return startOrReelFishing(player);
+    if (target.kind === 'wish') {
+      wishActive = false; wishStarMesh.visible = false; wishTimer = 12;
+      state.stars++; state.bells += 30; state.wishesMade = (state.wishesMade || 0) + 1;
+      unlockDex('stars', 'wish_star', '🌠 許願流星');
+      sfx.cash(); spawnBurst(player.position.x, player.position.y + 1.8, player.position.z, 10);
+      showToast('🌠 許願成功！+1 星星、+30 鈴錢'); saveState(); updateUI(); return;
+    }
+    if (target.kind === 'pickup') {
+      const p = target.data; p.collected = true; p.respawn = 20; p.mesh.visible = false;
+      if (p.type === 'shell') { state.shells++; showToast('獲得 🐚 貝殼！'); } else { state.stars++; showToast('獲得 ✨ 星星碎片！'); }
+      sfx.pick(); saveState(); updateUI(); return;
+    }
+    if (target.kind === 'tree') {
+      const t = target.data; t.shakeT = 0.25; sfx.rustle();
+      if (state.equippedTool === 'axe' || state.equippedTool === 'big_axe') {
+        t.hits++; const need = state.equippedTool === 'big_axe' ? 3 : 5;
+        if (t.hits >= need) { t.hits = 0; t.respawn = 30; t.group.visible = false; state.wood += 2; showToast('🪓 砍倒樹木！+2 木頭'); }
+        else showToast(`🪓 劈砍中 (${t.hits}/${need})`);
+      } else if (t.hasFruit && t.cooldown <= 0) {
+        t.cooldown = 18; t.fruitMeshes.forEach(m => (m.visible = false)); state.apples += 2; showToast('搖下 🍎 蘋果 × 2！');
+      } else if (Math.random() < 0.4) { state.bugs++; showToast('🦋 搖下一隻昆蟲！'); }
+      sfx.pick(); saveState(); updateUI(); return;
+    }
+    if (target.kind === 'wood') { target.data.cooldown = 22; target.data.group.visible = false; state.wood++; sfx.rustle(); showToast('撿到 🪵 木頭！'); saveState(); updateUI(); return; }
+    if (target.kind === 'rock') {
+      const r = target.data; r.shakeT = 0.2;
+      if (state.equippedTool === 'pickaxe') {
+        r.hits++; sfx.pick();
+        if (r.hits >= 4) { r.hits = 0; r.cooldown = 25; r.group.visible = false; state.stone++; showToast('⛏️ 敲碎石頭！+1 石頭'); }
+        else showToast(`⛏️ 敲擊中 (${r.hits}/4)`);
+      } else showToast('需要裝備 ⛏️ 十字鎬才能敲碎石頭喔！');
+      saveState(); updateUI(); return;
+    }
+    if (target.kind === 'bug') {
+      target.data.cooldown = 20; target.data.group.visible = false; state.bugs++;
+      unlockDex('bugs', state.timeMode === 2 ? 'firefly' : 'common_bf', state.timeMode === 2 ? '✨ 夜光螢火蟲' : '🦋 森友粉蝶');
+      sfx.pick(); showToast('抓到 🦋 蝴蝶！'); saveState(); updateUI(); return;
+    }
+    if (target.kind === 'npc') {
+      const n = target.data;
+      if (n.id === 'fox') return showDialog(n.name, '歡迎光臨鈴鈴小舖！', () => openShop());
+      if (n.id === 'duck' && !state.questDuckDone && state.apples >= 2) {
+        state.apples -= 2; state.bells += 45; state.questDuckDone = true; sfx.cash(); saveState(); updateUI();
+        return showDialog(n.name, '哇～是香甜的蘋果！送你 45 鈴錢！');
+      }
+      if (n.id === 'bunny' && !state.questBunnyDone && state.stars >= 1) {
+        state.stars -= 1; state.bells += 50; state.questBunnyDone = true; sfx.cash(); saveState(); updateUI();
+        return showDialog(n.name, '星星碎片好美！送你 50 鈴錢！');
+      }
+      showDialog(n.name, `${n.name} 開心地向你揮手：今天島上天氣真好！`);
+    }
+  }
+
+  return {
+    id: 'island',
+    displayName: '🏝️ 主島',
+    boundsRadius: ISLAND_RADIUS - 1.2,
+    camOffset: new THREE.Vector3(0, 10.5, 13.5),
+    scene,
+    getNearestTarget,
+    interact,
+    applyPalette,
+    applyTimePreset,
+    rebuildPlacedItems,
+    update(dt, elapsed, player) {
+      if (state.timeMode === 2 && !wishActive) {
+        wishTimer -= dt;
+        if (wishTimer <= 0) {
+          wishActive = true; wishLife = 7.5; wishStarMesh.visible = true;
+          wishStarMesh.position.set((Math.random() - 0.5) * 24, 11.0, -10);
+          showToast('🌠 天空出現流星了！快按「互動」許願！');
+        }
+      }
+      if (wishActive) {
+        wishLife -= dt;
+        wishStarMesh.position.x += 3.0 * dt;
+        wishStarMesh.position.y -= 0.65 * dt;
+        wishStarMesh.rotation.y += dt * 4.0;
+        if (wishLife <= 0 || state.timeMode !== 2) { wishActive = false; wishStarMesh.visible = false; wishTimer = 12; }
+      }
+
+      const wPhase = (elapsed * 1.6) % (Math.PI * 2);
+      const wRoll = Math.sin(wPhase);
+      foamRing.scale.setScalar(1 + Math.sin(elapsed * 2) * 0.018);
+      foamRingOuter.scale.setScalar(1 + Math.cos(elapsed * 1.7) * 0.025);
+      rollingWave.scale.set(0.992 + wRoll * 0.014, 0.992 + wRoll * 0.014, 0.75 + Math.max(0, wRoll) * 0.85);
+      rollingWave.position.y = -0.52 + Math.max(0, wRoll) * 0.24;
+      rollingWaveMat.opacity = 0.38 + Math.max(0, wRoll) * 0.45;
+
+      smokePool.forEach(puff => {
+        puff.userData.age += dt;
+        if (puff.userData.age >= puff.userData.life) { puff.userData.age = 0; puff.position.set(1.5, 5.15, -0.6); }
+        const tNorm = puff.userData.age / puff.userData.life;
+        puff.position.y = 5.15 + tNorm * 2.4;
+        puff.position.x = 1.5 + Math.sin(tNorm * 4 + elapsed) * 0.35;
+        puff.scale.setScalar(0.55 + tNorm * 1.15);
+        puff.material.opacity = (1 - tNorm) * 0.6;
+      });
+
+      if (fishPhase === 'waiting') {
+        fishTimer -= dt;
+        bobber.position.y = -0.35 + Math.sin(elapsed * 5) * 0.08;
+        if (fishTimer <= 0) {
+          fishPhase = 'bite'; fishTimer = 2.0;
+          const b = document.getElementById('fish-banner');
+          b.textContent = '❗ 上鉤了！快按互動收竿！'; b.classList.add('bite'); sfx.splash();
+        }
+      } else if (fishPhase === 'bite') {
+        fishTimer -= dt;
+        if (fishTimer <= 0) {
+          fishPhase = 'idle'; bobber.visible = false;
+          document.getElementById('fish-banner').style.display = 'none';
+          showToast('魚兒溜走了...');
+        }
+      }
+
+      trees.forEach(t => {
+        if (t.respawn > 0) { t.respawn -= dt; if (t.respawn <= 0) { t.group.visible = true; t.cooldown = 0; t.fruitMeshes.forEach(m => (m.visible = true)); } }
+        if (t.cooldown > 0) { t.cooldown -= dt; if (t.cooldown <= 0) t.fruitMeshes.forEach(m => (m.visible = true)); }
+        if (t.shakeT > 0) { t.shakeT -= dt; t.group.rotation.z = Math.sin(elapsed * 45) * 0.08; } else t.group.rotation.z = 0;
+      });
+      woodNodes.forEach(w => { if (w.cooldown > 0) { w.cooldown -= dt; if (w.cooldown <= 0) w.group.visible = true; } });
+      rockNodes.forEach(r => { if (r.cooldown > 0) { r.cooldown -= dt; if (r.cooldown <= 0) r.group.visible = true; } });
+      bugNodes.forEach(b => {
+        if (b.cooldown > 0) { b.cooldown -= dt; if (b.cooldown <= 0) b.group.visible = true; }
+        b.group.position.y = 1.5 + Math.sin(elapsed * 3 + b.phase) * 0.25;
+        b.wL.rotation.y = Math.sin(elapsed * 18 + b.phase) * 0.6;
+        b.wR.rotation.y = -Math.sin(elapsed * 18 + b.phase) * 0.6;
+      });
+      pickups.forEach(p => { if (p.collected) { p.respawn -= dt; if (p.respawn <= 0) { p.collected = false; p.mesh.visible = true; } } p.mesh.rotation.y += dt * 1.4; });
+      const talkingNow = document.getElementById('dialog-box')?.classList.contains('show');
+      const talkingName = document.getElementById('dialog-name')?.textContent;
+      npcs.forEach(n => {
+        if (talkingNow && talkingName === n.name) {
+          const ang = Math.atan2(player.position.x - n.x, player.position.z - n.z);
+          n.group.rotation.y += Math.sin(ang - n.group.rotation.y) * Math.min(1, 10 * dt);
+          return;
+        }
+        if (!n.canWander) return;
+        n.waitTimer -= dt;
+        if (n.waitTimer <= 0) {
+          const ang = Math.random() * Math.PI * 2;
+          const r = Math.random() * n.wanderR;
+          n.targetX = THREE.MathUtils.clamp(n.homeX + Math.cos(ang) * r, -30, 30);
+          n.targetZ = THREE.MathUtils.clamp(n.homeZ + Math.sin(ang) * r, -30, 30);
+          n.waitTimer = 2 + Math.random() * 3;
+        }
+        const dx = n.targetX - n.x, dz = n.targetZ - n.z, d = Math.hypot(dx, dz);
+        if (d > 0.3) {
+          n.x += (dx / d) * 1.2 * dt; n.z += (dz / d) * 1.2 * dt;
+          n.group.position.x = n.x; n.group.position.z = n.z;
+          n.shadow.position.x = n.x; n.shadow.position.z = n.z;
+          n.group.rotation.y = Math.atan2(dx, dz);
+        }
+      });
+    }
+  };
+}

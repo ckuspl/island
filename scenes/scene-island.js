@@ -69,14 +69,52 @@ export function createIslandScene({ state, switchScene, showDialog, openShop, sh
   houseGroup.add(walls, roof, door);
   houseGroup.position.set(0, 0.16, -4.4); scene.add(houseGroup);
 
-  // 洞穴入口（切換到 scene-cave.js）
+  // 洞穴入口（明顯石拱門、發光指引燈與光柱，切換到 scene-cave.js）
   const caveGroup = new THREE.Group();
-  const caveRock = new THREE.Mesh(new THREE.DodecahedronGeometry(3.0, 1), mat(0x6c7a89, 0.95));
-  caveRock.scale.set(1.25, 0.95, 0.95); caveRock.position.y = 1.3;
-  const caveMouth = new THREE.Mesh(new THREE.CylinderGeometry(1.15, 1.15, 0.25, 16), mat(0x11151c));
-  caveMouth.rotation.x = Math.PI / 2; caveMouth.position.set(0, 1.0, 2.2);
-  caveGroup.add(caveRock, caveMouth);
+  const caveRock = new THREE.Mesh(new THREE.DodecahedronGeometry(3.4, 1), mat(0x5d6d7e, 0.95));
+  caveRock.scale.set(1.35, 1.05, 1.05); caveRock.position.y = 1.45; caveRock.castShadow = true;
+  const caveMouth = new THREE.Mesh(new THREE.CylinderGeometry(1.35, 1.35, 0.35, 18), mat(0x0b0e14));
+  caveMouth.rotation.x = Math.PI / 2; caveMouth.position.set(0, 1.05, 2.45);
+  const caveArch = new THREE.Mesh(
+    new THREE.TorusGeometry(1.55, 0.26, 10, 24, Math.PI),
+    new THREE.MeshStandardMaterial({ color: 0xffd166, emissive: 0xff9f1c, emissiveIntensity: 0.75 })
+  );
+  caveArch.position.set(0, 1.05, 2.52);
+  const caveBeacon = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.16, 1.3, 9.5, 16, 1, true),
+    new THREE.MeshBasicMaterial({ color: 0xffd166, transparent: true, opacity: 0.18, side: THREE.DoubleSide, depthWrite: false })
+  );
+  caveBeacon.position.set(0, 5.1, 2.45);
+  const caveSignPost = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.1, 1.6, 8), sharedBarkMat);
+  caveSignPost.position.set(2.4, 0.8, 2.6);
+  const caveSignBoard = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.7, 0.16), mat(0x2b2d42, 0.7));
+  caveSignBoard.position.set(2.4, 1.55, 2.6);
+  const caveSignGlow = new THREE.Mesh(
+    new THREE.BoxGeometry(1.15, 0.45, 0.18),
+    new THREE.MeshStandardMaterial({ color: 0xffe066, emissive: 0xffb703, emissiveIntensity: 0.85 })
+  );
+  caveSignGlow.position.set(2.4, 1.55, 2.62);
+  addGlowSprite(caveGroup, 0, 1.35, 2.6, 3.6);
+  caveGroup.add(caveRock, caveMouth, caveArch, caveBeacon, caveSignPost, caveSignBoard, caveSignGlow);
   caveGroup.position.set(CAVE_DOOR_POS.x, 0.12, CAVE_DOOR_POS.z); scene.add(caveGroup);
+
+  // 空島雲端傳送門（主島北側高空光圈，切換到 scene-sky.js）
+  const SKY_PORTAL_POS = { x: 0, z: -15.5 };
+  const skyPortalGroup = new THREE.Group();
+  const skyRing = new THREE.Mesh(
+    new THREE.TorusGeometry(1.65, 0.18, 12, 32),
+    new THREE.MeshStandardMaterial({ color: 0x90e0ef, emissive: 0x00b4d8, emissiveIntensity: 0.85 })
+  );
+  skyRing.rotation.x = Math.PI / 2; skyRing.position.y = 0.35;
+  const skyPillar = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.22, 1.4, 11, 16, 1, true),
+    new THREE.MeshBasicMaterial({ color: 0xcaf0f8, transparent: true, opacity: 0.2, side: THREE.DoubleSide, depthWrite: false })
+  );
+  skyPillar.position.y = 5.8;
+  addGlowSprite(skyPortalGroup, 0, 0.45, 0, 4.2);
+  skyPortalGroup.add(skyRing, skyPillar);
+  skyPortalGroup.position.set(SKY_PORTAL_POS.x, 0.14, SKY_PORTAL_POS.z);
+  scene.add(skyPortalGroup);
 
   // 鈴鈴小舖帳篷
   const shopTent = new THREE.Mesh(new THREE.ConeGeometry(2.8, 2.6, 4), mat(0xf4a261));
@@ -253,7 +291,8 @@ export function createIslandScene({ state, switchScene, showDialog, openShop, sh
     if (wishActive && state.timeMode === 2) return { kind: 'wish', label: '🌠 向流星許願！' };
     if (fishPhase !== 'idle') return { kind: 'fish', label: fishPhase === 'bite' ? '立刻收竿！' : '收起釣竿' };
     if (Math.hypot(px - HOUSE_DOOR_POS.x, pz - HOUSE_DOOR_POS.z) < 2.2) return { kind: 'enterHouse', label: '🚪 進入小屋' };
-    if (Math.hypot(px - CAVE_DOOR_POS.x, pz - (CAVE_DOOR_POS.z + 2.2)) < 2.4) return { kind: 'enterCave', label: '⛏️ 進入地下洞穴' };
+    if (Math.hypot(px - CAVE_DOOR_POS.x, pz - (CAVE_DOOR_POS.z + 2.45)) < 2.9) return { kind: 'enterCave', label: '⛏️ 進入地下洞穴（金拱門）' };
+    if (Math.hypot(px - SKY_PORTAL_POS.x, pz - SKY_PORTAL_POS.z) < 2.8) return { kind: 'enterSky', label: '☁️ 搭乘光圈前往空島' };
     if (Math.hypot(px - PIER_FISH_POS.x, pz - PIER_FISH_POS.z) < 2.4) return { kind: 'fish', label: '🎣 在碼頭釣魚' };
 
     for (const n of npcs) if (Math.hypot(px - n.x, pz - n.z) < 2.4) return { kind: 'npc', data: n, label: `與 ${n.name} 對話` };
@@ -271,6 +310,7 @@ export function createIslandScene({ state, switchScene, showDialog, openShop, sh
   function interact(target, player) {
     if (target.kind === 'enterHouse') return switchScene('house', new THREE.Vector3(0, 0.16, 2.8), '進入溫馨小屋...');
     if (target.kind === 'enterCave') return switchScene('cave', new THREE.Vector3(0, 0.16, 5.2), '潛入地下洞穴...');
+    if (target.kind === 'enterSky') return switchScene('sky', new THREE.Vector3(0, 0.16, 9.2), '飛向雲端空島...');
     if (target.kind === 'fish') return startOrReelFishing(player);
     if (target.kind === 'wish') {
       wishActive = false; wishStarMesh.visible = false; wishTimer = 12;
@@ -360,6 +400,8 @@ export function createIslandScene({ state, switchScene, showDialog, openShop, sh
       rollingWave.scale.set(0.992 + wRoll * 0.014, 0.992 + wRoll * 0.014, 0.75 + Math.max(0, wRoll) * 0.85);
       rollingWave.position.y = -0.52 + Math.max(0, wRoll) * 0.24;
       rollingWaveMat.opacity = 0.38 + Math.max(0, wRoll) * 0.45;
+      skyRing.rotation.z += dt * 0.85;
+      caveArch.material.emissiveIntensity = 0.65 + Math.sin(elapsed * 3.2) * 0.25;
 
       smokePool.forEach(puff => {
         puff.userData.age += dt;

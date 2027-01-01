@@ -1,5 +1,25 @@
 // 統一分層表與水平區塊設定（垂直 + 水平無縫切換共用）
 
+export const WORLD_SPEC = {
+  bounds: {
+    shape: 'box',
+    halfSize: 24,
+    margin: 1.2,
+    floorY: 0.05,
+    chunkSize: 60
+  },
+  layers: {
+    islandToSkyEnterY: 30,
+    skyToIslandExitY: 22,
+    islandToCaveExitY: -6,
+    caveToIslandEnterY: -3,
+    cloudOpaqueStartY: 22,
+    cloudOpaqueEndY: 30,
+    skyFogFadeStartY: 30,
+    cooldownSec: 1.4
+  }
+};
+
 export const LAYER_DEFS = [
   {
     id: 'cave',
@@ -41,6 +61,17 @@ export const LAYER_DEFS = [
     fadeColor: '#f2f9ff',
     camOffset: { x: 0, y: 11.5, z: 15 },
     maxZoom: 1.9
+  },
+  {
+    id: 'house',
+    sceneId: 'house',
+    displayName: '🏠 小屋',
+    baseY: 0,
+    fogColor: 0xf5efe6,
+    fogDensity: 0.01,
+    fadeColor: '#f5efe6',
+    camOffset: { x: 0, y: 8.5, z: 11 },
+    maxZoom: 1.5
   }
 ];
 
@@ -57,6 +88,13 @@ export function getChunkKey(cx, cz, layerId = 'island') {
   return `${layerId}:${cx},${cz}`;
 }
 
+export function clampToWorldBounds(pos, spec = WORLD_SPEC.bounds) {
+  const limit = spec.halfSize - spec.margin;
+  pos.x = Math.max(-limit, Math.min(limit, pos.x));
+  pos.z = Math.max(-limit, Math.min(limit, pos.z));
+  return pos;
+}
+
 /**
  * 依目前場景與高度決定下一個應切換的層級（含進出緩衝區防抖動）
  * @param {string} currentSceneId
@@ -68,18 +106,18 @@ export function resolveVerticalLayerTransition(currentSceneId, playerY, isFlying
   if (currentSceneId === 'house') return null;
 
   if (currentSceneId === 'island') {
-    if (isFlying && playerY >= 30) {
+    if (isFlying && playerY >= WORLD_SPEC.layers.islandToSkyEnterY) {
       return { targetSceneId: 'sky', reason: 'vertical' };
     }
-    if (playerY <= -6) {
+    if (playerY <= WORLD_SPEC.layers.islandToCaveExitY) {
       return { targetSceneId: 'cave', reason: 'vertical' };
     }
   } else if (currentSceneId === 'sky') {
-    if (playerY <= 22) {
+    if (playerY <= WORLD_SPEC.layers.skyToIslandExitY) {
       return { targetSceneId: 'island', reason: 'vertical' };
     }
   } else if (currentSceneId === 'cave') {
-    if (playerY >= -3) {
+    if (playerY >= WORLD_SPEC.layers.caveToIslandEnterY) {
       return { targetSceneId: 'island', reason: 'vertical' };
     }
   }

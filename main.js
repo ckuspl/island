@@ -7,6 +7,8 @@ import {
   WORLD_SPEC,
   CHUNK_SIZE,
   clampToWorldBounds,
+  isOverSkyIslandGround,
+  resolveSkyGroundCollision,
   resolveVerticalLayerTransition,
   detectHorizontalBorderCross,
   getLayerDef,
@@ -160,6 +162,7 @@ let activeScene = null;
 let transitioning = false;
 let layerCooldown = 0;
 let prefetchedLayer = null;
+let skyBonkToastCooldown = 0;
 
 function syncPlayerPosToState() {
   if (!player) return;
@@ -466,6 +469,7 @@ function animate() {
   const dt = Math.min(clock.getDelta(), 0.05);
   const elapsed = clock.elapsedTime;
   if (layerCooldown > 0) layerCooldown = Math.max(0, layerCooldown - dt);
+  if (skyBonkToastCooldown > 0) skyBonkToastCooldown = Math.max(0, skyBonkToastCooldown - dt);
 
   if (activeScene && !transitioning) {
     let mx = joyVec.x, mz = joyVec.y;
@@ -502,14 +506,37 @@ function animate() {
       clampToWorldBounds(player.position, WORLD_SPEC.bounds);
     }
 
+    const prevY = player.position.y;
+    const skySpec = state.scene === 'sky' ? (activeScene.skyFloorSpec || activeScene.skyFloor || null) : null;
+
     if (isFlying) {
       if (holdAscend) player.position.y = Math.min(60, player.position.y + 8.5 * dt);
       if (holdDescend) player.position.y = Math.max(-12, player.position.y - 8.5 * dt);
+
+      if (state.scene === 'sky') {
+        const col = resolveSkyGroundCollision(player.position, prevY, vy, skySpec);
+        player.position.y = col.y;
+        vy = col.vy;
+        if (col.blockedFromBelow) {
+          holdAscend = false;
+          if (skyBonkToastCooldown <= 0) {
+            skyBonkToastCooldown = 1.6;
+            showToast('☁️ 空島地面擋住了！請飛到非地面空隙區再上下穿行');
+          }
+        }
+        if (col.grounded && !holdAscend) {
+          onGround = true;
+        }
+      }
+
       if ($('ui-alt')) {
         $('ui-alt').textContent = Math.max(0, Math.round((player.position.y - 0.12) * 10) / 10);
       }
       if ($('flight-badge')) {
-        $('flight-badge').textContent = `🕊️ 飛行中 高度 ${Math.max(0, player.position.y).toFixed(1)}m`;
+        const zoneTag = state.scene === 'sky'
+          ? (isOverSkyIslandGround(player.position.x, player.position.z, skySpec) ? '島面區' : '穿行空隙')
+          : '';
+        $('flight-badge').textContent = `🕊️ 飛行中 高度 ${Math.max(0, player.position.y).toFixed(1)}m${zoneTag ? ` · ${zoneTag}` : ''}`;
       }
       if (wingLeftPivot && wingRightPivot) {
         wingLeftPivot.rotation.y = Math.sin(elapsed * 16) * 0.45;
@@ -518,8 +545,21 @@ function animate() {
     } else {
       vy -= 16 * dt;
       player.position.y += vy * dt;
-      const floorY = activeScene.floorY ?? 0.12;
-      if (player.position.y <= floorY) { player.position.y = floorY; vy = 0; onGround = true; }
+
+      if (state.scene === 'sky') {
+        const col = resolveSkyGroundCollision(player.position, prevY, vy, skySpec);
+        player.position.y = col.y;
+        vy = col.vy;
+        if (col.grounded) {
+          onGround = true;
+        } else if (!isOverSkyIslandGround(player.position.x, player.position.z, skySpec)) {
+          // 非空島地面區域：允許往下穿行（若未穿翼則自然掉落切換回主島）
+          onGround = false;
+        }
+      } else {
+        const floorY = activeScene.floorY ?? 0.12;
+        if (player.position.y <= floorY) { player.position.y = floorY; vy = 0; onGround = true; }
+      }
     }
 
     updateCloudBandOverlay(state.scene, player.position.y);

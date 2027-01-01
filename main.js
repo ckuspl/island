@@ -3,6 +3,12 @@ import {
   loadState, saveState, createSFX, createPlayerRig,
   HATS_DEF, TOOLS_DEF, WINGS_DEF, RECIPES_DEF
 } from './js/state-audio.js';
+import {
+  resolveVerticalLayerTransition,
+  detectHorizontalBorderCross,
+  getLayerDef,
+  getChunkCoord
+} from './js/world-layers.js';
 import { createIslandScene } from './scenes/scene-island.js';
 import { createHouseScene } from './scenes/scene-house.js';
 import { createCaveScene } from './scenes/scene-cave.js';
@@ -84,7 +90,8 @@ renderer.domElement.addEventListener('pointermove', (e) => {
     const dist = Math.hypot(a.x - b.x, a.y - b.y);
     if (lastPinchDist && dist > 1) {
       const ratio = dist / lastPinchDist;
-      cameraZoom = THREE.MathUtils.clamp(cameraZoom / ratio, 0.65, 1.8);
+      const layerMaxZoom = getLayerDef(state.scene).maxZoom || 1.8;
+      cameraZoom = THREE.MathUtils.clamp(cameraZoom / ratio, 0.65, layerMaxZoom);
       state.cameraZoom = cameraZoom;
     }
     lastPinchDist = dist;
@@ -143,31 +150,57 @@ function updateUI() {
   $('btn-fly').classList.toggle('unlocked', state.equippedWing !== 'none' && (state.scene === 'island' || state.scene === 'sky'));
 }
 
-// Scene switching
+// Scene & Layer switching (vertical + horizontal ready)
 const registry = { island: createIslandScene, house: createHouseScene, cave: createCaveScene, sky: createSkyScene };
 let activeScene = null;
 let transitioning = false;
+let layerCooldown = 0;
 
 function syncPlayerPosToState() {
   if (!player) return;
   state.px = Math.round(player.position.x * 100) / 100;
+  state.py = Math.round(player.position.y * 100) / 100;
   state.pz = Math.round(player.position.z * 100) / 100;
+  const chunk = getChunkCoord(player.position.x, player.position.z);
+  state.chunkX = chunk.cx;
+  state.chunkZ = chunk.cz;
 }
 
-async function switchScene(targetId, spawnPos, label = '切換場景中...') {
+function applyFadeColorForLayer(targetId) {
+  const overlay = $('fade-overlay');
+  if (!overlay) return;
+  const def = getLayerDef(targetId);
+  overlay.style.background = def.fadeColor || '#eef8fc';
+}
+
+function disposeSceneIfSupported(sceneObj) {
+  if (!sceneObj) return;
+  if (typeof sceneObj.dispose === 'function') {
+    sceneObj.dispose();
+  }
+}
+
+async function switchScene(targetId, spawnPos, label = '切換場景中...', options = {}) {
   if (transitioning) return;
   transitioning = true;
 
-  if (activeScene) {
+  const prevScene = activeScene;
+  if (prevScene) {
     syncPlayerPosToState();
     saveState(state);
   }
 
+  const preserveFlight = Boolean(options.preserveFlight);
   if (targetId !== 'island' && targetId !== 'sky' && isFlying) stopFlying(false);
-  $('fade-overlay').classList.add('show');
-  await new Promise(r => setTimeout(r, 260));
 
-  if (activeScene && activeScene.scene.children.includes(player)) activeScene.scene.remove(player);
+  applyFadeColorForLayer(targetId);
+  const fadeEl = $('fade-overlay');
+  fadeEl.classList.add('show');
+  await new Promise(r => setTimeout(r, options.fastFade ? 150 : 240));
+
+  if (prevScene && prevScene.scene.children.includes(player)) prevScene.scene.remove(player);
+  disposeSceneIfSupported(prevScene);
+
   const ctx = {
     state,
     switchScene,
@@ -184,13 +217,37 @@ async function switchScene(targetId, spawnPos, label = '切換場景中...') {
   state.scene = targetId;
   player.position.copy(spawnPos);
   activeScene.scene.add(player);
+
+  if (preserveFlight && (targetId === 'island' || targetId === 'sky') && state.equippedWing !== 'none') {
+    startFlying(true);
+  }
+
   syncPlayerPosToState();
   saveState(state);
   updateUI();
+  layerCooldown = 1.1;
 
-  await new Promise(r => setTimeout(r, 140));
-  $('fade-overlay').classList.remove('show');
+  await new Promise(r => setTimeout(r, options.fastFade ? 90 : 140));
+  fadeEl.classList.remove('show');
   transitioning = false;
+}
+
+async function handleVerticalLayerSwitch(targetSceneId) {
+  const keepFlight = isFlying;
+  const nextPos = player.position.clone();
+  if (targetSceneId === 'sky') {
+    nextPos.y = Math.max(32, nextPos.y);
+  } else if (targetSceneId === 'island' && state.scene === 'sky') {
+    nextPos.y = Math.min(20, Math.max(6, nextPos.y));
+  } else if (targetSceneId === 'cave') {
+    nextPos.y = -8;
+  } else if (targetSceneId === 'island' && state.scene === 'cave') {
+    nextPos.y = 0.2;
+  }
+  await switchScene(targetSceneId, nextPos, '穿過層級中...', {
+    preserveFlight: keepFlight,
+    fastFade: true
+  });
 }
 
 // Bag / Shop / Craft / Dex
@@ -307,12 +364,13 @@ const resetJoy = (e) => { if (e.pointerId === joyPointerId) { joyPointerId = nul
 joyTouchArea.addEventListener('pointerup', resetJoy); joyTouchArea.addEventListener('pointercancel', resetJoy);
 
 let vy = 0, onGround = true, isFlying = false, holdAscend = false, holdDescend = false;
-function startFlying() {
+function startFlying(silent = false) {
   if ((state.scene !== 'island' && state.scene !== 'sky') || state.equippedWing === 'none') return;
   isFlying = true; onGround = false; vy = 0;
   $('btn-fly').classList.add('flying'); $('btn-fly').textContent = '降';
   $('btn-jump').style.display = 'none'; $('fly-alt-stack').classList.add('show'); $('flight-badge').classList.add('show');
-  sfx.flap(); if (player.position.y < 1.4) player.position.y = 1.8;
+  if (!silent) sfx.flap();
+  if (player.position.y < 1.4) player.position.y = 1.8;
 }
 function stopFlying(forceLand = false) {
   isFlying = false; holdAscend = holdDescend = false;
@@ -322,7 +380,7 @@ function stopFlying(forceLand = false) {
 }
 function triggerJump() { if (isFlying) { holdAscend = true; return; } if (onGround) { vy = 6.2; onGround = false; sfx.jump(); } }
 
-$('btn-fly').addEventListener('pointerdown', (e) => { e.preventDefault(); sfx.ensureAudio(); isFlying ? stopFlying(false) : startFlying(); });
+$('btn-fly').addEventListener('pointerdown', (e) => { e.preventDefault(); sfx.ensureAudio(); isFlying ? stopFlying(false) : startFlying(false); });
 $('btn-jump').addEventListener('pointerdown', (e) => { e.preventDefault(); sfx.ensureAudio(); triggerJump(); });
 $('btn-ascend').addEventListener('pointerdown', (e) => { e.preventDefault(); holdAscend = true; });
 $('btn-ascend').addEventListener('pointerup', () => { holdAscend = false; });
@@ -367,6 +425,7 @@ function animate() {
   requestAnimationFrame(animate);
   const dt = Math.min(clock.getDelta(), 0.05);
   const elapsed = clock.elapsedTime;
+  if (layerCooldown > 0) layerCooldown = Math.max(0, layerCooldown - dt);
 
   if (activeScene && !transitioning) {
     let mx = joyVec.x, mz = joyVec.y;
@@ -391,19 +450,35 @@ function animate() {
     } else if (activeScene.boundsRadius) {
       const r = isFlying ? activeScene.boundsRadius + 14 : activeScene.boundsRadius;
       const d = Math.hypot(player.position.x, player.position.z);
-      if (d > r) { player.position.x = (player.position.x / d) * r; player.position.z = (player.position.z / d) * r; }
+      if (d > r) {
+        const borderCross = detectHorizontalBorderCross(player.position.x, player.position.z, r);
+        if (borderCross && typeof activeScene.onHorizontalBorderCross === 'function') {
+          activeScene.onHorizontalBorderCross(borderCross, player);
+        }
+        player.position.x = (player.position.x / d) * r;
+        player.position.z = (player.position.z / d) * r;
+      }
     }
 
     if (isFlying) {
       if (holdAscend) player.position.y = Math.min(60, player.position.y + 8.5 * dt);
-      if (holdDescend) player.position.y = Math.max(0.2, player.position.y - 8.5 * dt);
+      if (holdDescend) player.position.y = Math.max(-12, player.position.y - 8.5 * dt);
       $('ui-alt').textContent = Math.max(0, Math.round((player.position.y - 0.12) * 10) / 10);
       wingLeftPivot.rotation.y = Math.sin(elapsed * 16) * 0.45;
       wingRightPivot.rotation.y = -Math.sin(elapsed * 16) * 0.45;
     } else {
       vy -= 16 * dt;
       player.position.y += vy * dt;
-      if (player.position.y <= 0.12) { player.position.y = 0.12; vy = 0; onGround = true; }
+      const floorY = activeScene.floorY ?? 0.12;
+      if (player.position.y <= floorY) { player.position.y = floorY; vy = 0; onGround = true; }
+    }
+
+    // 垂直分層自動切換（含防抖動冷卻）
+    if (layerCooldown <= 0) {
+      const nextLayer = resolveVerticalLayerTransition(state.scene, player.position.y, isFlying);
+      if (nextLayer) {
+        handleVerticalLayerSwitch(nextLayer.targetSceneId);
+      }
     }
 
     const target = activeScene.getNearestTarget?.(player);
@@ -439,5 +514,11 @@ function animate() {
 }
 
 updateUI();
-switchScene(state.scene || 'island', new THREE.Vector3(state.px || 0, 0.16, state.pz || 4.5), '載入森友小島中...');
+const initialScene = state.scene || 'island';
+const initialPos = new THREE.Vector3(
+  state.px || 0,
+  Number.isFinite(state.py) ? state.py : (initialScene === 'sky' ? 33 : 0.16),
+  state.pz || 4.5
+);
+switchScene(initialScene, initialPos, '載入森友小島中...');
 animate();

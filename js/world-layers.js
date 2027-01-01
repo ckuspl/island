@@ -17,6 +17,18 @@ export const WORLD_SPEC = {
     cloudOpaqueEndY: 30,
     skyFogFadeStartY: 30,
     cooldownSec: 1.4
+  },
+  skyFloor: {
+    // 空島地面碰撞區：有空島地面的區域不可直接穿過（需在非地面空隙區上下穿行）
+    surfaceY: 0.12,
+    halfThickness: 1.2,
+    solidRadius: 13.5,
+    // 預留非地面可上下穿行範圍（例如環形空隙或指定穿行通道）
+    passThroughMinRadius: 13.5,
+    passThroughMaxRadius: 23.5,
+    passThroughZones: [
+      // 若要指定特定穿行洞口，可填 { x, z, radius }；留空則以 solidRadius 外的環形空隙作為穿行區
+    ]
   }
 };
 
@@ -93,6 +105,85 @@ export function clampToWorldBounds(pos, spec = WORLD_SPEC.bounds) {
   pos.x = Math.max(-limit, Math.min(limit, pos.x));
   pos.z = Math.max(-limit, Math.min(limit, pos.z));
   return pos;
+}
+
+/**
+ * 判斷座標是否落在空島實體地面範圍內（支援 scene-sky 自訂碰撞設定）
+ * @param {number} x
+ * @param {number} z
+ * @param {object | null} skySpec
+ * @returns {boolean}
+ */
+export function isOverSkyIslandGround(x, z, skySpec = null) {
+  const spec = { ...WORLD_SPEC.skyFloor, ...(skySpec || {}) };
+  const zones = Array.isArray(spec.passThroughZones) ? spec.passThroughZones : [];
+  for (const zone of zones) {
+    if (!zone) continue;
+    const dx = x - (zone.x || 0);
+    const dz = z - (zone.z || 0);
+    if (Math.hypot(dx, dz) <= (zone.radius || 0)) {
+      return false;
+    }
+  }
+
+  if (Array.isArray(spec.islands) && spec.islands.length > 0) {
+    for (const isl of spec.islands) {
+      if (!isl) continue;
+      const dx = x - (isl.x || 0);
+      const dz = z - (isl.z || 0);
+      const r = isl.radius ?? spec.solidRadius;
+      if (Math.hypot(dx, dz) <= r) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  const dist = Math.hypot(x, z);
+  return dist <= spec.solidRadius;
+}
+
+/**
+ * 解決空島單向／實體地面碰撞：
+ * - 若在空島地面範圍內，從下方飛上來會頂住地面無法穿過；站在上方時則成為實體地面。
+ * - 若在非空島地面範圍（空隙／穿行區），允許上下穿行。
+ * @param {THREE.Vector3} pos
+ * @param {number} prevY
+ * @param {number} vy
+ * @param {object | null} skySpec
+ * @returns {{ y: number, vy: number, grounded: boolean, blockedFromBelow: boolean }}
+ */
+export function resolveSkyGroundCollision(pos, prevY, vy, skySpec = null) {
+  const spec = { ...WORLD_SPEC.skyFloor, ...(skySpec || {}) };
+  const surfaceY = spec.surfaceY ?? 0.12;
+  const bottomY = surfaceY - (spec.halfThickness ?? 1.2);
+  const onGroundFootprint = isOverSkyIslandGround(pos.x, pos.z, spec);
+
+  if (!onGroundFootprint) {
+    return { y: pos.y, vy, grounded: false, blockedFromBelow: false };
+  }
+
+  // 從下方往上飛撞到空島底面：擋住並彈回底面下方
+  if (prevY < bottomY && pos.y >= bottomY) {
+    return {
+      y: bottomY - 0.05,
+      vy: vy > 0 ? 0 : vy,
+      grounded: false,
+      blockedFromBelow: true
+    };
+  }
+
+  // 已在地面上方或從上方降落：站在空島地面上
+  if (pos.y <= surfaceY && prevY >= bottomY - 0.05) {
+    return {
+      y: surfaceY,
+      vy: vy < 0 ? 0 : vy,
+      grounded: true,
+      blockedFromBelow: false
+    };
+  }
+
+  return { y: pos.y, vy, grounded: false, blockedFromBelow: false };
 }
 
 /**

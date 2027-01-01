@@ -3,31 +3,42 @@
 export const WORLD_SPEC = {
   bounds: {
     shape: 'box',
-    halfSize: 24,
+    halfSize: 50,      // 100m x 100m 場景範圍（-50 ~ +50）
     margin: 1.2,
     floorY: 0.05,
-    chunkSize: 60
+    minY: -18,
+    maxY: 195,         // 空島上限 200m（留 5m 緩衝）
+    chunkSize: 100
   },
   layers: {
-    islandToSkyEnterY: 30,
-    skyToIslandExitY: 22,
+    // 100m 統一垂直切換面 + 滯後防抖動區間
+    layerSwitchY: 100,
+    islandToSkyEnterY: 102,   // 主島往上穿過 100m 霧帶後進入空島
+    skyToIslandExitY: 96,     // 空島從非土地空隙往下穿回 96m 以下切回主島
     islandToCaveExitY: -6,
     caveToIslandEnterY: -3,
-    cloudOpaqueStartY: 22,
-    cloudOpaqueEndY: 30,
-    skyFogFadeStartY: 30,
+
+    // 雲霧緩衝帶（對齊 main-v3.js）
+    islandFogStartY: 85,      // 主島 85-100m 漸濃
+    cloudOpaqueStartY: 85,
+    cloudOpaqueEndY: 100,
+    skyFogFadeStartY: 112,    // 空島 100-112m 漸散
+    skyFogEndY: 112,
+
+    // 空島土地基準高度（120m）
+    skyFloorSurfaceY: 120,
     cooldownSec: 1.4
   },
   skyFloor: {
-    // 空島地面碰撞區：有空島地面的區域不可直接穿過（需在非地面空隙區上下穿行）
-    surfaceY: 0.12,
-    halfThickness: 1.2,
+    // 空島地面碰撞區：120m 處有實體土地，上方可站立、下方擋住不可穿過
+    surfaceY: 120,
+    halfThickness: 1.5,       // 底面在 118.5m，避免單幀高速穿模
     solidRadius: 13.5,
-    // 預留非地面可上下穿行範圍（例如環形空隙或指定穿行通道）
+    // 非地面可上下穿行範圍（solidRadius 外的環形空隙）
     passThroughMinRadius: 13.5,
-    passThroughMaxRadius: 23.5,
+    passThroughMaxRadius: 48.0,
     passThroughZones: [
-      // 若要指定特定穿行洞口，可填 { x, z, radius }；留空則以 solidRadius 外的環形空隙作為穿行區
+      // 若要指定特定穿行洞口，可填 { x, z, radius }；留空則以 solidRadius 外的空域作為穿行區
     ]
   }
 };
@@ -52,12 +63,12 @@ export const LAYER_DEFS = [
     displayName: '🏝️ 主島',
     baseY: 0,
     minY: -6,
-    maxY: 30,
+    maxY: 100,
     enterMinY: -3,
-    enterMaxY: 26,
+    enterMaxY: 96,
     fogColor: 0xbfe8f5,
-    fogDensity: 0.012,
-    fadeColor: '#eef8fc',
+    fogDensity: 0.008,
+    fadeColor: '#dce6ee',
     camOffset: { x: 0, y: 10, z: 13 },
     maxZoom: 1.8
   },
@@ -65,12 +76,14 @@ export const LAYER_DEFS = [
     id: 'sky',
     sceneId: 'sky',
     displayName: '☁️ 空島層',
-    baseY: 42,
-    enterMinY: 30,
-    exitMinY: 22,
+    baseY: 120,
+    minY: 100,
+    maxY: 200,
+    enterMinY: 102,
+    exitMinY: 96,
     fogColor: 0xdff3ff,
-    fogDensity: 0.01,
-    fadeColor: '#f2f9ff',
+    fogDensity: 0.007,
+    fadeColor: '#dce6ee',
     camOffset: { x: 0, y: 11.5, z: 15 },
     maxZoom: 1.9
   },
@@ -87,7 +100,7 @@ export const LAYER_DEFS = [
   }
 ];
 
-export const CHUNK_SIZE = 60;
+export const CHUNK_SIZE = 100;
 
 export function getChunkCoord(x, z, chunkSize = CHUNK_SIZE) {
   return {
@@ -144,50 +157,60 @@ export function isOverSkyIslandGround(x, z, skySpec = null) {
 }
 
 /**
- * 解決空島單向／實體地面碰撞：
- * - 若在空島地面範圍內，從下方飛上來會頂住地面無法穿過；站在上方時則成為實體地面。
- * - 若在非空島地面範圍（空隙／穿行區），允許上下穿行。
+ * 解決空島雙向實體地面碰撞（120m 土地不可上下穿透）：
+ * - 在空島地面範圍內：從下方往上飛會頂住底面；從上方降落或站立時鎖定於 surfaceY。
+ * - 在非空島地面範圍（空隙／穿行洞口）：允許上下穿行。
  * @param {THREE.Vector3} pos
  * @param {number} prevY
  * @param {number} vy
  * @param {object | null} skySpec
- * @returns {{ y: number, vy: number, grounded: boolean, blockedFromBelow: boolean }}
+ * @returns {{ y: number, vy: number, grounded: boolean, blockedFromBelow: boolean, surfaceY: number }}
  */
 export function resolveSkyGroundCollision(pos, prevY, vy, skySpec = null) {
   const spec = { ...WORLD_SPEC.skyFloor, ...(skySpec || {}) };
-  const surfaceY = spec.surfaceY ?? 0.12;
-  const bottomY = surfaceY - (spec.halfThickness ?? 1.2);
+  const surfaceY = spec.surfaceY ?? 120;
+  const bottomY = surfaceY - (spec.halfThickness ?? 1.5);
   const onGroundFootprint = isOverSkyIslandGround(pos.x, pos.z, spec);
 
   if (!onGroundFootprint) {
-    return { y: pos.y, vy, grounded: false, blockedFromBelow: false };
+    return { y: pos.y, vy, grounded: false, blockedFromBelow: false, surfaceY };
   }
 
-  // 從下方往上飛撞到空島底面：擋住並彈回底面下方
+  // 從下方往上飛撞到空島底面：擋住並停在底面下方
   if (prevY < bottomY && pos.y >= bottomY) {
     return {
       y: bottomY - 0.05,
       vy: vy > 0 ? 0 : vy,
       grounded: false,
-      blockedFromBelow: true
+      blockedFromBelow: true,
+      surfaceY
     };
   }
 
-  // 已在地面上方或從上方降落：站在空島地面上
+  // 在地面上方或從上方降落（含單幀跨越厚度區間）：站立於 120m 島面
   if (pos.y <= surfaceY && prevY >= bottomY - 0.05) {
     return {
       y: surfaceY,
       vy: vy < 0 ? 0 : vy,
       grounded: true,
-      blockedFromBelow: false
+      blockedFromBelow: false,
+      surfaceY
     };
   }
 
-  return { y: pos.y, vy, grounded: false, blockedFromBelow: false };
+  // 已在厚度夾層內時，若向上則頂回底面、向下則推上島面
+  if (pos.y > bottomY && pos.y < surfaceY) {
+    if (vy > 0) {
+      return { y: bottomY - 0.05, vy: 0, grounded: false, blockedFromBelow: true, surfaceY };
+    }
+    return { y: surfaceY, vy: 0, grounded: true, blockedFromBelow: false, surfaceY };
+  }
+
+  return { y: pos.y, vy, grounded: false, blockedFromBelow: false, surfaceY };
 }
 
 /**
- * 依目前場景與高度決定下一個應切換的層級（含進出緩衝區防抖動）
+ * 依目前場景與高度決定下一個應切換的層級（100m 切換面 + 滯後防抖動）
  * @param {string} currentSceneId
  * @param {number} playerY
  * @param {boolean} isFlying

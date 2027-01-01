@@ -4,6 +4,9 @@ import {
   HATS_DEF, TOOLS_DEF, WINGS_DEF, RECIPES_DEF
 } from './js/state-audio.js';
 import {
+  WORLD_SPEC,
+  CHUNK_SIZE,
+  clampToWorldBounds,
   resolveVerticalLayerTransition,
   detectHorizontalBorderCross,
   getLayerDef,
@@ -28,6 +31,7 @@ function isUiOverlayOpen() {
 let toastTimer = null;
 function showToast(msg) {
   const el = $('toast');
+  if (!el) return;
   el.textContent = msg;
   el.classList.add('show');
   clearTimeout(toastTimer);
@@ -46,10 +50,10 @@ function closeDialog() {
   const cb = dialogCallback; dialogCallback = null;
   if (cb) cb();
 }
-$('dialog-close').addEventListener('click', (e) => { e.stopPropagation(); closeDialog(); });
-$('dialog-box').addEventListener('click', () => closeDialog());
+$('dialog-close')?.addEventListener('click', (e) => { e.stopPropagation(); closeDialog(); });
+$('dialog-box')?.addEventListener('click', () => closeDialog());
 document.querySelectorAll('[data-close]').forEach(btn => {
-  btn.addEventListener('click', () => $(btn.dataset.close).classList.remove('show'));
+  btn.addEventListener('click', () => $(btn.dataset.close)?.classList.remove('show'));
 });
 
 // Renderer & Camera
@@ -132,7 +136,7 @@ function unlockDex(cat, id, label) {
 }
 
 function updateUI() {
-  $('ui-scene-name').textContent = activeScene?.displayName || '🏝️ 主島';
+  $('ui-scene-name').textContent = activeScene?.displayName || getLayerDef(state.scene).displayName || '🏝️ 主島';
   $('ui-apple').textContent = state.apples;
   $('ui-shell').textContent = state.shells;
   $('ui-star').textContent = state.stars;
@@ -141,7 +145,7 @@ function updateUI() {
   $('ui-stone').textContent = state.stone;
   $('ui-bug').textContent = state.bugs;
   $('ui-bells').textContent = state.bells;
-  $('shop-bells').textContent = state.bells;
+  if ($('shop-bells')) $('shop-bells').textContent = state.bells;
   const tool = TOOLS_DEF.find(t => t.id === state.equippedTool) || TOOLS_DEF[0];
   $('ui-tool-badge').textContent = tool.emoji;
   $('btn-time').textContent = ['☀️', '🌅', '🌙'][state.timeMode % 3];
@@ -155,22 +159,25 @@ const registry = { island: createIslandScene, house: createHouseScene, cave: cre
 let activeScene = null;
 let transitioning = false;
 let layerCooldown = 0;
+let prefetchedLayer = null;
 
 function syncPlayerPosToState() {
   if (!player) return;
   state.px = Math.round(player.position.x * 100) / 100;
   state.py = Math.round(player.position.y * 100) / 100;
   state.pz = Math.round(player.position.z * 100) / 100;
-  const chunk = getChunkCoord(player.position.x, player.position.z);
+  const chunk = getChunkCoord(player.position.x, player.position.z, CHUNK_SIZE);
   state.chunkX = chunk.cx;
   state.chunkZ = chunk.cz;
 }
 
-function applyFadeColorForLayer(targetId) {
+function setCloudTransitionOverlay(opacity, color = '#b8c2ca') {
   const overlay = $('fade-overlay');
   if (!overlay) return;
-  const def = getLayerDef(targetId);
-  overlay.style.background = def.fadeColor || '#eef8fc';
+  const clamped = THREE.MathUtils.clamp(opacity, 0, 1);
+  overlay.style.background = color;
+  overlay.style.opacity = String(clamped);
+  overlay.classList.toggle('show', clamped > 0.02);
 }
 
 function disposeSceneIfSupported(sceneObj) {
@@ -193,10 +200,9 @@ async function switchScene(targetId, spawnPos, label = '切換場景中...', opt
   const preserveFlight = Boolean(options.preserveFlight);
   if (targetId !== 'island' && targetId !== 'sky' && isFlying) stopFlying(false);
 
-  applyFadeColorForLayer(targetId);
-  const fadeEl = $('fade-overlay');
-  fadeEl.classList.add('show');
-  await new Promise(r => setTimeout(r, options.fastFade ? 150 : 240));
+  const fadeColor = options.fadeColor || getLayerDef(targetId).fadeColor || '#eef8fc';
+  setCloudTransitionOverlay(1, fadeColor);
+  await new Promise(r => setTimeout(r, options.fastFade ? 140 : 220));
 
   if (prevScene && prevScene.scene.children.includes(player)) prevScene.scene.remove(player);
   disposeSceneIfSupported(prevScene);
@@ -211,11 +217,14 @@ async function switchScene(targetId, spawnPos, label = '切換場景中...', opt
     saveState: () => { syncPlayerPosToState(); saveState(state); },
     sfx,
     spawnBurst,
-    unlockDex
+    unlockDex,
+    worldSpec: WORLD_SPEC
   };
   activeScene = registry[targetId](ctx);
   state.scene = targetId;
-  player.position.copy(spawnPos);
+
+  const safePos = clampToWorldBounds(spawnPos.clone(), WORLD_SPEC.bounds);
+  player.position.copy(safePos);
   activeScene.scene.add(player);
 
   if (preserveFlight && (targetId === 'island' || targetId === 'sky') && state.equippedWing !== 'none') {
@@ -225,10 +234,10 @@ async function switchScene(targetId, spawnPos, label = '切換場景中...', opt
   syncPlayerPosToState();
   saveState(state);
   updateUI();
-  layerCooldown = 1.1;
+  layerCooldown = WORLD_SPEC.layers.cooldownSec;
 
   await new Promise(r => setTimeout(r, options.fastFade ? 90 : 140));
-  fadeEl.classList.remove('show');
+  setCloudTransitionOverlay(0, fadeColor);
   transitioning = false;
 }
 
@@ -236,7 +245,7 @@ async function handleVerticalLayerSwitch(targetSceneId) {
   const keepFlight = isFlying;
   const nextPos = player.position.clone();
   if (targetSceneId === 'sky') {
-    nextPos.y = Math.max(32, nextPos.y);
+    nextPos.y = Math.max(WORLD_SPEC.layers.islandToSkyEnterY + 2, nextPos.y);
   } else if (targetSceneId === 'island' && state.scene === 'sky') {
     nextPos.y = Math.min(20, Math.max(6, nextPos.y));
   } else if (targetSceneId === 'cave') {
@@ -244,9 +253,11 @@ async function handleVerticalLayerSwitch(targetSceneId) {
   } else if (targetSceneId === 'island' && state.scene === 'cave') {
     nextPos.y = 0.2;
   }
-  await switchScene(targetSceneId, nextPos, '穿過層級中...', {
+  clampToWorldBounds(nextPos, WORLD_SPEC.bounds);
+  await switchScene(targetSceneId, nextPos, '穿過厚雲層中...', {
     preserveFlight: keepFlight,
-    fastFade: true
+    fastFade: true,
+    fadeColor: targetSceneId === 'sky' ? '#b8c2ca' : getLayerDef(targetSceneId).fadeColor
   });
 }
 
@@ -303,7 +314,7 @@ function openShop() {
   $('shop-modal').classList.add('show');
 }
 
-$('btn-sell-all').addEventListener('click', () => {
+$('btn-sell-all')?.addEventListener('click', () => {
   const total = state.apples * 10 + state.shells * 12 + state.stars * 25 + state.fishSmall * 15 + state.fishSalmon * 30 + state.fishStar * 50 + state.wood * 12 + state.stone * 14 + state.bugs * 20;
   if (!total) return showToast('背包裡沒有可賣的東西！');
   state.apples = state.shells = state.stars = state.fishSmall = state.fishSalmon = state.fishStar = state.wood = state.stone = state.bugs = 0;
@@ -354,14 +365,14 @@ function updateJoystick(cx, cy) {
   if (d > maxR) { dx = (dx / d) * maxR; dy = (dy / d) * maxR; }
   joyKnob.style.transform = `translate(${dx}px,${dy}px)`; joyVec.x = dx / maxR; joyVec.y = dy / maxR;
 }
-joyTouchArea.addEventListener('pointerdown', (e) => {
+joyTouchArea?.addEventListener('pointerdown', (e) => {
   if (!joyEnabled || isUiOverlayOpen()) return;
   joyPointerId = e.pointerId; joyTouchArea.setPointerCapture(e.pointerId); sfx.ensureAudio();
   joyOrigin = { x: e.clientX, y: e.clientY }; joyZone.classList.add('active'); updateJoystick(e.clientX, e.clientY);
 });
-joyTouchArea.addEventListener('pointermove', (e) => { if (e.pointerId === joyPointerId) updateJoystick(e.clientX, e.clientY); });
+joyTouchArea?.addEventListener('pointermove', (e) => { if (e.pointerId === joyPointerId) updateJoystick(e.clientX, e.clientY); });
 const resetJoy = (e) => { if (e.pointerId === joyPointerId) { joyPointerId = null; joyVec.x = joyVec.y = 0; joyKnob.style.transform = 'translate(0,0)'; joyZone.classList.remove('active'); } };
-joyTouchArea.addEventListener('pointerup', resetJoy); joyTouchArea.addEventListener('pointercancel', resetJoy);
+joyTouchArea?.addEventListener('pointerup', resetJoy); joyTouchArea?.addEventListener('pointercancel', resetJoy);
 
 let vy = 0, onGround = true, isFlying = false, holdAscend = false, holdDescend = false;
 function startFlying(silent = false) {
@@ -376,17 +387,17 @@ function stopFlying(forceLand = false) {
   isFlying = false; holdAscend = holdDescend = false;
   $('btn-fly').classList.remove('flying'); $('btn-fly').textContent = '飛';
   $('btn-jump').style.display = 'flex'; $('fly-alt-stack').classList.remove('show'); $('flight-badge').classList.remove('show');
-  if (forceLand) { player.position.y = 0.12; onGround = true; }
+  if (forceLand) { player.position.y = activeScene?.floorY ?? 0.12; onGround = true; }
 }
 function triggerJump() { if (isFlying) { holdAscend = true; return; } if (onGround) { vy = 6.2; onGround = false; sfx.jump(); } }
 
-$('btn-fly').addEventListener('pointerdown', (e) => { e.preventDefault(); sfx.ensureAudio(); isFlying ? stopFlying(false) : startFlying(false); });
-$('btn-jump').addEventListener('pointerdown', (e) => { e.preventDefault(); sfx.ensureAudio(); triggerJump(); });
-$('btn-ascend').addEventListener('pointerdown', (e) => { e.preventDefault(); holdAscend = true; });
-$('btn-ascend').addEventListener('pointerup', () => { holdAscend = false; });
-$('btn-descend').addEventListener('pointerdown', (e) => { e.preventDefault(); holdDescend = true; });
-$('btn-descend').addEventListener('pointerup', () => { holdDescend = false; });
-$('btn-interact').addEventListener('pointerdown', (e) => { e.preventDefault(); sfx.ensureAudio(); triggerInteract(); });
+$('btn-fly')?.addEventListener('pointerdown', (e) => { e.preventDefault(); sfx.ensureAudio(); isFlying ? stopFlying(false) : startFlying(false); });
+$('btn-jump')?.addEventListener('pointerdown', (e) => { e.preventDefault(); sfx.ensureAudio(); triggerJump(); });
+$('btn-ascend')?.addEventListener('pointerdown', (e) => { e.preventDefault(); holdAscend = true; });
+$('btn-ascend')?.addEventListener('pointerup', () => { holdAscend = false; });
+$('btn-descend')?.addEventListener('pointerdown', (e) => { e.preventDefault(); holdDescend = true; });
+$('btn-descend')?.addEventListener('pointerup', () => { holdDescend = false; });
+$('btn-interact')?.addEventListener('pointerdown', (e) => { e.preventDefault(); sfx.ensureAudio(); triggerInteract(); });
 
 function triggerInteract() {
   if ($('dialog-box').classList.contains('show')) return closeDialog();
@@ -395,31 +406,60 @@ function triggerInteract() {
 }
 
 // Top buttons
-$('btn-craft').addEventListener('click', openCraft);
-$('btn-dex').addEventListener('click', openDex);
-$('btn-palette').addEventListener('click', () => {
+$('btn-craft')?.addEventListener('click', openCraft);
+$('btn-dex')?.addEventListener('click', openDex);
+$('btn-palette')?.addEventListener('click', () => {
   const order = ['meadow', 'sakura', 'mint'];
   const next = order[(order.indexOf(state.paletteTheme) + 1) % order.length];
   activeScene?.applyPalette?.(next);
 });
-$('btn-clear-placed').addEventListener('click', () => {
+$('btn-clear-placed')?.addEventListener('click', () => {
   state.placedItems.forEach(it => { state.craftedItems[it.type] = (state.craftedItems[it.type] || 0) + 1; });
   state.placedItems = []; activeScene?.rebuildPlacedItems?.(); saveState(state); updateUI(); openCraft();
 });
-$('btn-bag').addEventListener('click', openBag);
-$('ui-tool-badge').addEventListener('click', openBag);
-$('btn-time').addEventListener('click', () => { state.timeMode = (state.timeMode + 1) % 3; activeScene?.applyTimePreset?.(); saveState(state); updateUI(); });
-$('btn-weather').addEventListener('click', () => { state.weather = state.weather === 'clear' ? 'rain' : 'clear'; saveState(state); updateUI(); showToast(state.weather === 'rain' ? '🌧️ 微雨' : '🌤️ 放晴'); });
-$('btn-quality').addEventListener('click', () => { state.ecoMode = !state.ecoMode; renderer.setPixelRatio(state.ecoMode ? 1.0 : Math.min(window.devicePixelRatio || 1, 1.5)); saveState(state); showToast(state.ecoMode ? '🔋 省電模式' : '✨ 精緻模式'); });
-$('btn-sound').addEventListener('click', () => { state.muted = !state.muted; saveState(state); updateUI(); });
-$('btn-joy-toggle').addEventListener('click', () => { joyEnabled = !joyEnabled; joyZone.style.display = joyEnabled ? 'flex' : 'none'; });
-$('btn-help').addEventListener('click', () => $('help-modal').classList.add('show'));
-$('btn-reset').addEventListener('click', () => { if (confirm('確定重置存檔？')) { localStorage.clear(); location.reload(); } });
+$('btn-bag')?.addEventListener('click', openBag);
+$('ui-tool-badge')?.addEventListener('click', openBag);
+$('btn-time')?.addEventListener('click', () => { state.timeMode = (state.timeMode + 1) % 3; activeScene?.applyTimePreset?.(); saveState(state); updateUI(); });
+$('btn-weather')?.addEventListener('click', () => { state.weather = state.weather === 'clear' ? 'rain' : 'clear'; saveState(state); updateUI(); showToast(state.weather === 'rain' ? '🌧️ 微雨' : '🌤️ 放晴'); });
+$('btn-quality')?.addEventListener('click', () => { state.ecoMode = !state.ecoMode; renderer.setPixelRatio(state.ecoMode ? 1.0 : Math.min(window.devicePixelRatio || 1, 1.5)); saveState(state); showToast(state.ecoMode ? '🔋 省電模式' : '✨ 精緻模式'); });
+$('btn-sound')?.addEventListener('click', () => { state.muted = !state.muted; saveState(state); updateUI(); });
+$('btn-joy-toggle')?.addEventListener('click', () => { joyEnabled = !joyEnabled; joyZone.style.display = joyEnabled ? 'flex' : 'none'; });
+$('btn-help')?.addEventListener('click', () => $('help-modal').classList.add('show'));
+$('btn-reset')?.addEventListener('click', () => { if (confirm('確定重置存檔？')) { localStorage.clear(); location.reload(); } });
 
 // Main loop
 const clock = new THREE.Clock();
 const desiredCamPos = new THREE.Vector3();
 const scaledOffset = new THREE.Vector3();
+
+function updateCloudBandOverlay(sceneId, y) {
+  const { cloudOpaqueStartY, cloudOpaqueEndY, skyFogFadeStartY } = WORLD_SPEC.layers;
+  if (sceneId === 'island' && isFlying) {
+    if (y >= cloudOpaqueStartY) {
+      const t = THREE.MathUtils.clamp((y - cloudOpaqueStartY) / (cloudOpaqueEndY - cloudOpaqueStartY), 0, 1);
+      setCloudTransitionOverlay(t, '#b8c2ca');
+      if (t >= 0.45 && prefetchedLayer !== 'sky') {
+        prefetchedLayer = 'sky';
+      }
+      return;
+    }
+    prefetchedLayer = null;
+    setCloudTransitionOverlay(0, '#b8c2ca');
+    return;
+  }
+
+  if (sceneId === 'sky') {
+    if (y <= skyFogFadeStartY) {
+      const t = THREE.MathUtils.clamp(1 - (y - 16) / (skyFogFadeStartY - 16), 0, 1);
+      setCloudTransitionOverlay(t * 0.75, '#b8c2ca');
+      return;
+    }
+    setCloudTransitionOverlay(0, '#b8c2ca');
+    return;
+  }
+
+  setCloudTransitionOverlay(0, getLayerDef(sceneId).fadeColor);
+}
 
 function animate() {
   requestAnimationFrame(animate);
@@ -458,20 +498,31 @@ function animate() {
         player.position.x = (player.position.x / d) * r;
         player.position.z = (player.position.z / d) * r;
       }
+    } else {
+      clampToWorldBounds(player.position, WORLD_SPEC.bounds);
     }
 
     if (isFlying) {
       if (holdAscend) player.position.y = Math.min(60, player.position.y + 8.5 * dt);
       if (holdDescend) player.position.y = Math.max(-12, player.position.y - 8.5 * dt);
-      $('ui-alt').textContent = Math.max(0, Math.round((player.position.y - 0.12) * 10) / 10);
-      wingLeftPivot.rotation.y = Math.sin(elapsed * 16) * 0.45;
-      wingRightPivot.rotation.y = -Math.sin(elapsed * 16) * 0.45;
+      if ($('ui-alt')) {
+        $('ui-alt').textContent = Math.max(0, Math.round((player.position.y - 0.12) * 10) / 10);
+      }
+      if ($('flight-badge')) {
+        $('flight-badge').textContent = `🕊️ 飛行中 高度 ${Math.max(0, player.position.y).toFixed(1)}m`;
+      }
+      if (wingLeftPivot && wingRightPivot) {
+        wingLeftPivot.rotation.y = Math.sin(elapsed * 16) * 0.45;
+        wingRightPivot.rotation.y = -Math.sin(elapsed * 16) * 0.45;
+      }
     } else {
       vy -= 16 * dt;
       player.position.y += vy * dt;
       const floorY = activeScene.floorY ?? 0.12;
       if (player.position.y <= floorY) { player.position.y = floorY; vy = 0; onGround = true; }
     }
+
+    updateCloudBandOverlay(state.scene, player.position.y);
 
     // 垂直分層自動切換（含防抖動冷卻）
     if (layerCooldown <= 0) {

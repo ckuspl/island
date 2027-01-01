@@ -12,6 +12,13 @@ const $ = (id) => document.getElementById(id);
 const state = loadState();
 const sfx = createSFX(() => state.muted);
 
+function isUiOverlayOpen() {
+  return Boolean(
+    $('dialog-box')?.classList.contains('show') ||
+    document.querySelector('.modal.show')
+  );
+}
+
 let toastTimer = null;
 function showToast(msg) {
   const el = $('toast');
@@ -44,28 +51,68 @@ const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'hi
 renderer.setPixelRatio(state.ecoMode ? 1.0 : Math.min(window.devicePixelRatio || 1, 1.5));
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.shadowMap.enabled = true;
+renderer.domElement.style.touchAction = 'none';
 $('app').appendChild(renderer.domElement);
 
-const camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 0.1, 240);
+const camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 0.1, 360);
 window.addEventListener('resize', () => {
   camera.aspect = window.innerWidth / window.innerHeight;
   camera.updateProjectionMatrix();
   renderer.setSize(window.innerWidth, window.innerHeight);
 });
 
+// Pinch-to-Zoom (mutex with joystick, buttons, modals, HUD)
+const pinchPointers = new Map();
+let lastPinchDist = null;
+let cameraZoom = Number.isFinite(state.cameraZoom) ? state.cameraZoom : 1.0;
+
+function isPinchBlockedTarget(target) {
+  return Boolean(target?.closest?.('button, #joystick-touch-area, .modal, #dialog-box, .hud-top'));
+}
+
+renderer.domElement.addEventListener('pointerdown', (e) => {
+  if (isUiOverlayOpen() || isPinchBlockedTarget(e.target)) return;
+  pinchPointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  lastPinchDist = null;
+});
+
+renderer.domElement.addEventListener('pointermove', (e) => {
+  if (!pinchPointers.has(e.pointerId)) return;
+  pinchPointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (pinchPointers.size === 2) {
+    const [a, b] = [...pinchPointers.values()];
+    const dist = Math.hypot(a.x - b.x, a.y - b.y);
+    if (lastPinchDist && dist > 1) {
+      const ratio = dist / lastPinchDist;
+      cameraZoom = THREE.MathUtils.clamp(cameraZoom / ratio, 0.65, 1.8);
+      state.cameraZoom = cameraZoom;
+    }
+    lastPinchDist = dist;
+  }
+});
+
+function clearPinch(e) {
+  pinchPointers.delete(e.pointerId);
+  if (pinchPointers.size < 2) lastPinchDist = null;
+}
+renderer.domElement.addEventListener('pointerup', clearPinch);
+renderer.domElement.addEventListener('pointercancel', clearPinch);
+
 // Player Rig
 const { player, wingLeftPivot, wingRightPivot, applyHat, applyWings } = createPlayerRig();
 applyHat(state.equippedHat);
 applyWings(state.equippedWing);
 
-// 粒子爆發
+// Particle bursts (shared geometry, proper material disposal)
+const burstGeo = new THREE.SphereGeometry(0.12, 6, 6);
 const bursts = [];
 function spawnBurst(x, y, z, count = 8) {
   for (let i = 0; i < count; i++) {
-    const m = new THREE.Mesh(new THREE.SphereGeometry(0.12, 6, 6), new THREE.MeshBasicMaterial({ color: 0xffe066 }));
+    const mat = new THREE.MeshBasicMaterial({ color: 0xffe066 });
+    const m = new THREE.Mesh(burstGeo, mat);
     m.position.set(x, y, z);
     activeScene?.scene.add(m);
-    bursts.push({ m, vx: (Math.random() - 0.5) * 4, vy: 2 + Math.random() * 3, vz: (Math.random() - 0.5) * 4, life: 0.65 });
+    bursts.push({ m, mat, vx: (Math.random() - 0.5) * 4, vy: 2 + Math.random() * 3, vz: (Math.random() - 0.5) * 4, life: 0.65 });
   }
 }
 
@@ -96,14 +143,26 @@ function updateUI() {
   $('btn-fly').classList.toggle('unlocked', state.equippedWing !== 'none' && (state.scene === 'island' || state.scene === 'sky'));
 }
 
-// 場景切換
+// Scene switching
 const registry = { island: createIslandScene, house: createHouseScene, cave: createCaveScene, sky: createSkyScene };
 let activeScene = null;
 let transitioning = false;
 
+function syncPlayerPosToState() {
+  if (!player) return;
+  state.px = Math.round(player.position.x * 100) / 100;
+  state.pz = Math.round(player.position.z * 100) / 100;
+}
+
 async function switchScene(targetId, spawnPos, label = '切換場景中...') {
   if (transitioning) return;
   transitioning = true;
+
+  if (activeScene) {
+    syncPlayerPosToState();
+    saveState(state);
+  }
+
   if (targetId !== 'island' && targetId !== 'sky' && isFlying) stopFlying(false);
   $('fade-overlay').classList.add('show');
   await new Promise(r => setTimeout(r, 260));
@@ -116,7 +175,7 @@ async function switchScene(targetId, spawnPos, label = '切換場景中...') {
     openShop,
     showToast,
     updateUI,
-    saveState: () => saveState(state),
+    saveState: () => { syncPlayerPosToState(); saveState(state); },
     sfx,
     spawnBurst,
     unlockDex
@@ -125,6 +184,7 @@ async function switchScene(targetId, spawnPos, label = '切換場景中...') {
   state.scene = targetId;
   player.position.copy(spawnPos);
   activeScene.scene.add(player);
+  syncPlayerPosToState();
   saveState(state);
   updateUI();
 
@@ -133,7 +193,7 @@ async function switchScene(targetId, spawnPos, label = '切換場景中...') {
   transitioning = false;
 }
 
-// 背包 / 商店 / 合成 / 圖鑑
+// Bag / Shop / Craft / Dex
 function openBag() {
   $('bag-items').innerHTML = [
     ['🍎 蘋果', state.apples], ['🐚 貝殼', state.shells], ['✨ 星星', state.stars],
@@ -224,7 +284,7 @@ function openDex() {
   $('dex-modal').classList.add('show');
 }
 
-// 輸入與飛行
+// Input & Flight
 const keys = {};
 window.addEventListener('keydown', (e) => { keys[e.code] = true; if (e.code === 'KeyE' || e.code === 'Enter') triggerInteract(); if (e.code === 'Space') triggerJump(); });
 window.addEventListener('keyup', (e) => { keys[e.code] = false; });
@@ -237,7 +297,11 @@ function updateJoystick(cx, cy) {
   if (d > maxR) { dx = (dx / d) * maxR; dy = (dy / d) * maxR; }
   joyKnob.style.transform = `translate(${dx}px,${dy}px)`; joyVec.x = dx / maxR; joyVec.y = dy / maxR;
 }
-joyTouchArea.addEventListener('pointerdown', (e) => { if (!joyEnabled) return; joyPointerId = e.pointerId; joyTouchArea.setPointerCapture(e.pointerId); sfx.ensureAudio(); joyOrigin = { x: e.clientX, y: e.clientY }; joyZone.classList.add('active'); updateJoystick(e.clientX, e.clientY); });
+joyTouchArea.addEventListener('pointerdown', (e) => {
+  if (!joyEnabled || isUiOverlayOpen()) return;
+  joyPointerId = e.pointerId; joyTouchArea.setPointerCapture(e.pointerId); sfx.ensureAudio();
+  joyOrigin = { x: e.clientX, y: e.clientY }; joyZone.classList.add('active'); updateJoystick(e.clientX, e.clientY);
+});
 joyTouchArea.addEventListener('pointermove', (e) => { if (e.pointerId === joyPointerId) updateJoystick(e.clientX, e.clientY); });
 const resetJoy = (e) => { if (e.pointerId === joyPointerId) { joyPointerId = null; joyVec.x = joyVec.y = 0; joyKnob.style.transform = 'translate(0,0)'; joyZone.classList.remove('active'); } };
 joyTouchArea.addEventListener('pointerup', resetJoy); joyTouchArea.addEventListener('pointercancel', resetJoy);
@@ -272,7 +336,7 @@ function triggerInteract() {
   if (target) activeScene.interact(target, player);
 }
 
-// 頂部按鈕
+// Top buttons
 $('btn-craft').addEventListener('click', openCraft);
 $('btn-dex').addEventListener('click', openDex);
 $('btn-palette').addEventListener('click', () => {
@@ -294,8 +358,11 @@ $('btn-joy-toggle').addEventListener('click', () => { joyEnabled = !joyEnabled; 
 $('btn-help').addEventListener('click', () => $('help-modal').classList.add('show'));
 $('btn-reset').addEventListener('click', () => { if (confirm('確定重置存檔？')) { localStorage.clear(); location.reload(); } });
 
-// 主迴圈
+// Main loop
 const clock = new THREE.Clock();
+const desiredCamPos = new THREE.Vector3();
+const scaledOffset = new THREE.Vector3();
+
 function animate() {
   requestAnimationFrame(animate);
   const dt = Math.min(clock.getDelta(), 0.05);
@@ -303,10 +370,12 @@ function animate() {
 
   if (activeScene && !transitioning) {
     let mx = joyVec.x, mz = joyVec.y;
-    if (keys['KeyA'] || keys['ArrowLeft']) mx -= 1;
-    if (keys['KeyD'] || keys['ArrowRight']) mx += 1;
-    if (keys['KeyW'] || keys['ArrowUp']) mz -= 1;
-    if (keys['KeyS'] || keys['ArrowDown']) mz += 1;
+    if (!isUiOverlayOpen()) {
+      if (keys['KeyA'] || keys['ArrowLeft']) mx -= 1;
+      if (keys['KeyD'] || keys['ArrowRight']) mx += 1;
+      if (keys['KeyW'] || keys['ArrowUp']) mz -= 1;
+      if (keys['KeyS'] || keys['ArrowDown']) mz += 1;
+    }
     const len = Math.hypot(mx, mz);
     if (len > 0.01) {
       mx /= Math.max(len, 1); mz /= Math.max(len, 1);
@@ -326,8 +395,8 @@ function animate() {
     }
 
     if (isFlying) {
-      if (holdAscend) player.position.y = Math.min(12.5, player.position.y + 5.5 * dt);
-      if (holdDescend) player.position.y = Math.max(0.2, player.position.y - 5.5 * dt);
+      if (holdAscend) player.position.y = Math.min(60, player.position.y + 8.5 * dt);
+      if (holdDescend) player.position.y = Math.max(0.2, player.position.y - 8.5 * dt);
       $('ui-alt').textContent = Math.max(0, Math.round((player.position.y - 0.12) * 10) / 10);
       wingLeftPivot.rotation.y = Math.sin(elapsed * 16) * 0.45;
       wingRightPivot.rotation.y = -Math.sin(elapsed * 16) * 0.45;
@@ -353,11 +422,17 @@ function animate() {
     for (let i = bursts.length - 1; i >= 0; i--) {
       const b = bursts[i]; b.life -= dt; b.vy -= 9 * dt;
       b.m.position.x += b.vx * dt; b.m.position.y += b.vy * dt; b.m.position.z += b.vz * dt;
-      if (b.life <= 0) { activeScene.scene.remove(b.m); bursts.splice(i, 1); }
+      if (b.life <= 0) {
+        activeScene.scene.remove(b.m);
+        b.mat.dispose();
+        bursts.splice(i, 1);
+      }
     }
 
     const offset = activeScene.camOffset || new THREE.Vector3(0, 10, 13);
-    camera.position.lerp(player.position.clone().add(offset), 0.12);
+    scaledOffset.copy(offset).multiplyScalar(cameraZoom);
+    desiredCamPos.copy(player.position).add(scaledOffset);
+    camera.position.lerp(desiredCamPos, 0.12);
     camera.lookAt(player.position.x, player.position.y + 0.9, player.position.z);
     renderer.render(activeScene.scene, camera);
   }

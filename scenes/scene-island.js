@@ -17,7 +17,7 @@ const TIME_PRESETS = [
 export function createIslandScene({ state, switchScene, showDialog, openShop, showToast, updateUI, saveState, sfx, spawnBurst, unlockDex }) {
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(0x87ceeb);
-  scene.fog = new THREE.Fog(0xbde8f7, 36, 110);
+  scene.fog = new THREE.Fog(0xbde8f7, 36, 135);
 
   const ambLight = new THREE.AmbientLight(0xdff2ff, 0.78);
   scene.add(ambLight);
@@ -38,7 +38,7 @@ export function createIslandScene({ state, switchScene, showDialog, openShop, sh
     parent.add(sp); glowSprites.push(sp);
   }
 
-  // 海面與草地
+  // 海面與草地（0-100m 主島層，85-100m 為雲霧緩衝區）
   const sea = new THREE.Mesh(new THREE.PlaneGeometry(240, 240), mat(0x4ea8de, 0.35));
   sea.rotation.x = -Math.PI / 2; sea.position.y = -0.55; scene.add(sea);
 
@@ -71,7 +71,7 @@ export function createIslandScene({ state, switchScene, showDialog, openShop, sh
   houseGroup.add(walls, roof, door);
   houseGroup.position.set(0, 0.16, -4.4); scene.add(houseGroup);
 
-  // 洞穴入口（明顯石拱門、發光指引燈與光柱，切換到 scene-cave.js）
+  // 洞穴入口
   const caveGroup = new THREE.Group();
   const caveRock = new THREE.Mesh(new THREE.DodecahedronGeometry(3.4, 1), mat(0x5d6d7e, 0.95));
   caveRock.scale.set(1.35, 1.05, 1.05); caveRock.position.y = 1.45; caveRock.castShadow = true;
@@ -100,7 +100,7 @@ export function createIslandScene({ state, switchScene, showDialog, openShop, sh
   caveGroup.add(caveRock, caveMouth, caveArch, caveBeacon, caveSignPost, caveSignBoard, caveSignGlow);
   caveGroup.position.set(CAVE_DOOR_POS.x, 0.12, CAVE_DOOR_POS.z); scene.add(caveGroup);
 
-  // 空島雲端傳送門（保留作快速捷徑，高空飛行由 world-layers.js 自動接手）
+  // 空島雲端傳送門（快速捷徑，對齊空島 120m 島面）
   const SKY_PORTAL_POS = { x: 0, z: -15.5 };
   const skyPortalGroup = new THREE.Group();
   const skyRing = new THREE.Mesh(
@@ -118,18 +118,24 @@ export function createIslandScene({ state, switchScene, showDialog, openShop, sh
   skyPortalGroup.position.set(SKY_PORTAL_POS.x, 0.14, SKY_PORTAL_POS.z);
   scene.add(skyPortalGroup);
 
-  // 高空雲層過渡帶（視覺上讓飛升到空島層更自然）
+  // 85-100m 雲霧天花板過渡帶（視覺上標示 100m 切換面）
   const cloudBandGroup = new THREE.Group();
-  const cloudMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.95, transparent: true, opacity: 0.72 });
-  const cloudGeo = new THREE.DodecahedronGeometry(3.2, 1);
-  for (let i = 0; i < 14; i++) {
-    const angle = (i / 14) * Math.PI * 2;
-    const radius = 16 + (i % 3) * 14;
+  const cloudMat = new THREE.MeshStandardMaterial({ color: 0xdce6ee, roughness: 0.95, transparent: true, opacity: 0.62 });
+  const cloudGeo = new THREE.DodecahedronGeometry(3.8, 1);
+  for (let i = 0; i < 18; i++) {
+    const angle = (i / 18) * Math.PI * 2;
+    const radius = 14 + (i % 3) * 15;
     const cloud = new THREE.Mesh(cloudGeo, cloudMat);
-    cloud.scale.set(1.5, 0.48, 1.1);
-    cloud.position.set(Math.cos(angle) * radius, 22 + (i % 4) * 2.5, Math.sin(angle) * radius);
+    cloud.scale.set(1.7, 0.55, 1.25);
+    cloud.position.set(Math.cos(angle) * radius, 87 + (i % 4) * 3.8, Math.sin(angle) * radius);
     cloudBandGroup.add(cloud);
   }
+  const ceilingMist = new THREE.Mesh(
+    new THREE.CylinderGeometry(52, 54, 15, 24, 1, true),
+    new THREE.MeshBasicMaterial({ color: 0xdce6ee, transparent: true, opacity: 0.22, side: THREE.DoubleSide, depthWrite: false })
+  );
+  ceilingMist.position.y = 92.5;
+  cloudBandGroup.add(ceilingMist);
   scene.add(cloudBandGroup);
 
   // 鈴鈴小舖帳篷
@@ -247,6 +253,75 @@ export function createIslandScene({ state, switchScene, showDialog, openShop, sh
   bobber.visible = false; scene.add(bobber);
   let fishPhase = 'idle', fishTimer = 0;
 
+  // --- 新增：島嶼中央草地色差圈與活動營地/許願燈籠（保留原有全部內容） ---
+  const islandExtrasGroup = new THREE.Group();
+  // 中央活動草坪色差標記（與外圈草地、沙灘做出層次，不影響原有地形碰撞）
+  const innerPlazaDisc = new THREE.Mesh(
+    new THREE.CylinderGeometry(11.5, 12.2, 0.08, 36),
+    mat(0xa3e07d, 0.9)
+  );
+  innerPlazaDisc.position.set(0, 0.16, 4.5);
+  innerPlazaDisc.receiveShadow = true;
+  islandExtrasGroup.add(innerPlazaDisc);
+
+  const innerPlazaRim = new THREE.Mesh(
+    new THREE.RingGeometry(11.2, 11.8, 36),
+    new THREE.MeshStandardMaterial({ color: 0xf4d58d, roughness: 0.85, side: THREE.DoubleSide })
+  );
+  innerPlazaRim.rotation.x = -Math.PI / 2;
+  innerPlazaRim.position.set(0, 0.21, 4.5);
+  islandExtrasGroup.add(innerPlazaRim);
+
+  // 額外一棟海邊木屋/涼亭（裝飾＋可互動領取島嶼迎賓禮）
+  const PAVILION_POS = { x: 8.5, z: 14.5 };
+  const pavilionGroup = new THREE.Group();
+  const pavBase = new THREE.Mesh(new THREE.CylinderGeometry(2.6, 2.8, 0.35, 8), mat(0xe6ccb2, 0.85));
+  pavBase.position.y = 0.18;
+  const pavRoof = new THREE.Mesh(new THREE.ConeGeometry(3.3, 2.1, 8), mat(0x74c0fc, 0.78));
+  pavRoof.position.y = 3.2;
+  pavilionGroup.add(pavBase, pavRoof);
+  [[1.8, 1.8], [-1.8, 1.8], [1.8, -1.8], [-1.8, -1.8]].forEach(([px, pz]) => {
+    const col = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.16, 2.3, 8), sharedBarkMat);
+    col.position.set(px, 1.25, pz);
+    pavilionGroup.add(col);
+  });
+  pavilionGroup.position.set(PAVILION_POS.x, 0.12, PAVILION_POS.z);
+  islandExtrasGroup.add(pavilionGroup);
+
+  // 額外幾棵裝飾樹（補滿空曠角落，不擋主路徑）
+  [[28, 14, true], [-30, -10, false]].forEach(([ex, ez, isFruit]) => {
+    const eg = new THREE.Group();
+    const tr = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.38, 1.8, 8), sharedBarkMat);
+    tr.position.y = 0.9;
+    const cr = new THREE.Mesh(
+      isFruit ? new THREE.SphereGeometry(1.3, 12, 10) : new THREE.ConeGeometry(1.5, 2.8, 8),
+      mat(isFruit ? 0x74c69d : 0x40916c, 0.9)
+    );
+    cr.position.y = 2.4;
+    eg.add(tr, cr);
+    eg.position.set(ex, 0.12, ez);
+    islandExtrasGroup.add(eg);
+  });
+
+  // 島嶼許願燈籠活動節點（可互動祈福拿鈴錢/星星，有冷卻時間）
+  const LANTERN_POS = { x: -7.5, z: 12.5 };
+  const lanternGroup = new THREE.Group();
+  const lanternPost = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.12, 1.9, 8), sharedBarkMat);
+  lanternPost.position.y = 0.95;
+  const lanternCore = new THREE.Mesh(
+    new THREE.OctahedronGeometry(0.52, 0),
+    new THREE.MeshStandardMaterial({ color: 0xffe066, emissive: 0xff9f1c, emissiveIntensity: 0.95 })
+  );
+  lanternCore.position.y = 2.25;
+  addGlowSprite(lanternGroup, 0, 2.25, 0, 2.8);
+  lanternGroup.add(lanternPost, lanternCore);
+  lanternGroup.position.set(LANTERN_POS.x, 0.12, LANTERN_POS.z);
+  islandExtrasGroup.add(lanternGroup);
+  let lanternCooldown = 0;
+  let pavilionCooldown = 0;
+
+  scene.add(islandExtrasGroup);
+
   // 擺設群組
   const placedGroup = new THREE.Group();
   scene.add(placedGroup);
@@ -283,15 +358,17 @@ export function createIslandScene({ state, switchScene, showDialog, openShop, sh
       fishPhase = 'waiting'; fishTimer = 1.6 + Math.random() * 2.2;
       bobber.position.set(PIER_FISH_POS.x, -0.35, PIER_FISH_POS.z + 2.4); bobber.visible = true;
       const b = document.getElementById('fish-banner');
-      b.textContent = '🎣 等待魚兒上鉤...'; b.classList.remove('bite'); b.style.display = 'block';
+      if (b) { b.textContent = '🎣 等待魚兒上鉤...'; b.classList.remove('bite'); b.style.display = 'block'; }
       sfx.splash();
     } else if (fishPhase === 'waiting') {
       fishPhase = 'idle'; bobber.visible = false;
-      document.getElementById('fish-banner').style.display = 'none';
+      const b = document.getElementById('fish-banner');
+      if (b) b.style.display = 'none';
       showToast('太早拉竿了，魚兒嚇跑了！');
     } else {
       fishPhase = 'idle'; bobber.visible = false;
-      document.getElementById('fish-banner').style.display = 'none';
+      const b = document.getElementById('fish-banner');
+      if (b) b.style.display = 'none';
       const r = Math.random();
       if (state.weather === 'rain' && r < 0.35) { state.fishSalmon++; unlockDex('fish', 'rain_eel', '🌈 雨虹鰻魚'); showToast('🎉 雨天限定！釣到雨虹鰻魚！'); }
       else if ((state.timeMode === 2 || state.weather === 'rain') && r < 0.62) { state.fishStar++; unlockDex('fish', 'star_fish', '🌟 發光海星'); showToast('✨ 釣到發光海星！'); }
@@ -309,6 +386,8 @@ export function createIslandScene({ state, switchScene, showDialog, openShop, sh
     if (Math.hypot(px - CAVE_DOOR_POS.x, pz - (CAVE_DOOR_POS.z + 2.45)) < 2.9) return { kind: 'enterCave', label: '⛏️ 進入地下洞穴（金拱門）' };
     if (Math.hypot(px - SKY_PORTAL_POS.x, pz - SKY_PORTAL_POS.z) < 2.8) return { kind: 'enterSky', label: '☁️ 快速前往空島（也可直接飛高）' };
     if (Math.hypot(px - PIER_FISH_POS.x, pz - PIER_FISH_POS.z) < 2.4) return { kind: 'fish', label: '🎣 在碼頭釣魚' };
+    if (pavilionCooldown <= 0 && Math.hypot(px - PAVILION_POS.x, pz - PAVILION_POS.z) < 3.1) return { kind: 'pavilion', label: '🏮 海邊涼亭休息（+25 鈴錢）' };
+    if (lanternCooldown <= 0 && Math.hypot(px - LANTERN_POS.x, pz - LANTERN_POS.z) < 2.8) return { kind: 'lantern', label: '✨ 點亮島嶼許願燈籠（+1 星星、+35 鈴錢）' };
 
     for (const n of npcs) if (Math.hypot(px - n.x, pz - n.z) < 2.4) return { kind: 'npc', data: n, label: `與 ${n.name} 對話` };
     for (const p of pickups) {
@@ -325,8 +404,27 @@ export function createIslandScene({ state, switchScene, showDialog, openShop, sh
   function interact(target, player) {
     if (target.kind === 'enterHouse') return switchScene('house', new THREE.Vector3(0, 0.16, 2.8), '進入溫馨小屋...');
     if (target.kind === 'enterCave') return switchScene('cave', new THREE.Vector3(0, 0.16, 5.2), '潛入地下洞穴...');
-    if (target.kind === 'enterSky') return switchScene('sky', new THREE.Vector3(0, 33, 9.2), '飛向雲端空島...', { preserveFlight: true, fastFade: true });
-    if (target.kind === 'fish') return startOrReelFishing(player);
+    if (target.kind === 'enterSky') return switchScene('sky', new THREE.Vector3(0, 120.12, 9.2), '飛向雲端空島...', { preserveFlight: true, fastFade: true });
+
+    if (target.kind === 'pavilion') {
+      pavilionCooldown = 25;
+      state.bells += 25;
+      sfx.pick();
+      spawnBurst(player.position.x, player.position.y + 1.4, player.position.z, 8);
+      showToast('🏮 在海邊涼亭歇息！+25 鈴錢');
+      saveState(); updateUI(); return;
+    }
+    if (target.kind === 'lantern') {
+      lanternCooldown = 25;
+      state.stars += 1;
+      state.bells += 35;
+      state.wishesMade = (state.wishesMade || 0) + 1;
+      unlockDex('stars', 'island_lantern', '🏮 島嶼許願燈籠');
+      sfx.cash();
+      spawnBurst(player.position.x, player.position.y + 1.6, player.position.z, 10);
+      showToast('✨ 許願燈籠升空！+1 星星、+35 鈴錢');
+      saveState(); updateUI(); return;
+    }
     if (target.kind === 'wish') {
       wishActive = false; wishStarMesh.visible = false; wishTimer = 12;
       state.stars++; state.bells += 30; state.wishesMade = (state.wishesMade || 0) + 1;
@@ -362,56 +460,71 @@ export function createIslandScene({ state, switchScene, showDialog, openShop, sh
     }
     if (target.kind === 'bug') {
       target.data.cooldown = 20; target.data.group.visible = false; state.bugs++;
-      unlockDex('bugs', state.timeMode === 2 ? 'firefly' : 'common_bf', state.timeMode === 2 ? '✨ 夜光螢火蟲' : '🦋 森友粉蝶');
-      sfx.pick(); showToast('抓到 🦋 蝴蝶！'); saveState(); updateUI(); return;
+      unlockDex('bugs', state.timeMode === 2 ? 'firefly' : 'common_butterfly', state.timeMode === 2 ? '✨ 螢火蟲' : '🦋 彩蝶');
+      sfx.pick(); showToast('🦋 捕捉到昆蟲！'); saveState(); updateUI(); return;
     }
     if (target.kind === 'npc') {
       const n = target.data;
-      if (n.id === 'fox') return showDialog(n.name, '歡迎光臨鈴鈴小舖！', () => openShop());
-      if (n.id === 'duck' && !state.questDuckDone && state.apples >= 2) {
-        state.apples -= 2; state.bells += 45; state.questDuckDone = true; sfx.cash(); saveState(); updateUI();
-        return showDialog(n.name, '哇～是香甜的蘋果！送你 45 鈴錢！');
+      if (n.id === 'fox') {
+        showDialog(n.name, '歡迎來到鈴鈴小舖！要買帽子、工具或翅膀嗎？', () => openShop());
+      } else if (n.id === 'duck') {
+        if (!state.questDuckDone && state.apples >= 2) {
+          state.apples -= 2; state.bells += 60; state.questDuckDone = true;
+          showDialog(n.name, '哇！是新鮮蘋果！送你 60 鈴錢當謝禮～');
+        } else {
+          showDialog(n.name, '呱呱～幫我收集 2 顆蘋果，我就送你 60 鈴錢！');
+        }
+      } else if (n.id === 'bunny') {
+        if (!state.questBunnyDone && state.shells >= 2) {
+          state.shells -= 2; state.bells += 65; state.questBunnyDone = true;
+          showDialog(n.name, '好漂亮的海邊貝殼，謝謝你！');
+        } else {
+          showDialog(n.name, '海邊常常有貝殼，帶 2 個來找我玩吧！');
+        }
+      } else if (n.id === 'penguin') {
+        if (!state.questPenguinDone && (state.fishSmall + state.fishSalmon + state.fishStar) >= 1) {
+          if (state.fishSmall > 0) state.fishSmall--; else if (state.fishSalmon > 0) state.fishSalmon--; else state.fishStar--;
+          state.bells += 75; state.questPenguinDone = true;
+          showDialog(n.name, '太棒了，有魚吃！收下這 75 鈴錢吧～');
+        } else {
+          showDialog(n.name, '碼頭可以釣魚喔！釣到 1 條魚來分享吧。');
+        }
+      } else {
+        if (!state.questDinoDone && state.stars >= 1) {
+          state.stars--; state.bells += 90; state.questDinoDone = true;
+          showDialog(n.name, '吼～星星碎片閃閃發光！這是給你的 90 鈴錢。');
+        } else {
+          showDialog(n.name, '夜晚或高空會有星星碎片，找到 1 顆就來找我！');
+        }
       }
-      if (n.id === 'bunny' && !state.questBunnyDone && state.stars >= 1) {
-        state.stars -= 1; state.bells += 50; state.questBunnyDone = true; sfx.cash(); saveState(); updateUI();
-        return showDialog(n.name, '星星碎片好美！送你 50 鈴錢當謝禮！');
-      }
-      const lines = {
-        duck: '嘎嘎！飛到 30 公尺以上就能穿過雲層去空島，往海邊走也能遇到新區域喔！',
-        bunny: '露露今天也在收集星星，記得帶上 ⛏️ 十字鎬去敲石頭！',
-        penguin: '企鵝在碼頭看海，下雨天更容易釣到特別的魚。',
-        dino: '咚咚喜歡冒險，往地下走或飛高空都別忘了看高度！'
-      };
-      showDialog(n.name, lines[n.id] || '你好呀！');
+      saveState(); updateUI();
     }
   }
 
   let borderHintCooldown = 0;
-  function onHorizontalBorderCross(dir, player) {
+  function onHorizontalBorderCross(dir) {
     if (borderHintCooldown > 0) return;
     borderHintCooldown = 4.0;
     const angle = Math.atan2(dir.z, dir.x);
     const label = Math.abs(Math.cos(angle)) > Math.abs(Math.sin(angle))
-      ? (dir.x > 0 ? '東側海域' : '西側海域')
-      : (dir.z > 0 ? '南側海域' : '北側海域');
-    showToast(`🌊 已抵達${label}邊界（預留水平跨區切換）`);
+      ? (dir.x > 0 ? '東側海平線' : '西側海平線')
+      : (dir.z > 0 ? '南側海平線' : '北側海平線');
+    showToast(`🌊 已抵達${label}邊界（預留水平跨島切換）`);
   }
 
   function update(dt, elapsed, player) {
     if (borderHintCooldown > 0) borderHintCooldown = Math.max(0, borderHintCooldown - dt);
+    if (lanternCooldown > 0) lanternCooldown = Math.max(0, lanternCooldown - dt);
+    if (pavilionCooldown > 0) pavilionCooldown = Math.max(0, pavilionCooldown - dt);
+    lanternCore.rotation.y += dt * 1.6;
+    lanternCore.position.y = 2.25 + Math.sin(elapsed * 2.4) * 0.16;
+    skyRing.rotation.z += dt * 0.85;
+    cloudBandGroup.rotation.y += dt * 0.04;
 
-    // 高度過渡霧氣與雲層感（y 越接近 30 越濃，銜接空島層）
-    const pr = TIME_PRESETS[state.timeMode % 3];
-    const altRatio = THREE.MathUtils.clamp((player.position.y - 12) / 18, 0, 1);
-    const targetFogColor = new THREE.Color(pr.fog).lerp(new THREE.Color(0xeaf7ff), altRatio * 0.72);
-    scene.fog.color.copy(targetFogColor);
-    scene.fog.near = THREE.MathUtils.lerp(36, 14, altRatio);
-    scene.fog.far = THREE.MathUtils.lerp(110, 62, altRatio);
-    cloudBandGroup.rotation.y = elapsed * 0.03;
-
-    // 傳送門光環微動
-    skyRing.rotation.z = elapsed * 0.9;
-    skyPillar.material.opacity = 0.16 + Math.sin(elapsed * 2.4) * 0.06;
+    if (player) {
+      const fogFactor = THREE.MathUtils.clamp((player.position.y - 85) / 15, 0, 1);
+      cloudMat.opacity = 0.45 + fogFactor * 0.45;
+    }
 
     // 海浪泡沫動畫
     foamRing.scale.setScalar(1 + Math.sin(elapsed * 1.8) * 0.025);
@@ -496,8 +609,8 @@ export function createIslandScene({ state, switchScene, showDialog, openShop, sh
       if (fishTimer <= 0) {
         fishPhase = 'bite';
         const b = document.getElementById('fish-banner');
-        b.textContent = '❗ 魚兒上鉤了！快按互動收竿！'; b.classList.add('bite');
-        sfx.bite();
+        if (b) { b.textContent = '❗ 魚兒上鉤了！快按互動收竿！'; b.classList.add('bite'); }
+        if (typeof sfx.bite === 'function') sfx.bite(); else sfx.splash();
       }
     } else if (fishPhase === 'bite') {
       bobber.position.y = -0.5 + Math.sin(elapsed * 26) * 0.14;

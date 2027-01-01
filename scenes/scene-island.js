@@ -31,7 +31,9 @@ export function createIslandScene({ state, switchScene, showDialog, openShop, sh
   const glowMaterials = [];
   const glowSprites = [];
   function addGlowSprite(parent, x, y, z, scale = 1.6) {
-    const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, transparent: true, opacity: 0.2, depthWrite: false, blending: THREE.AdditiveBlending }));
+    const spMat = new THREE.SpriteMaterial({ map: glowTex, transparent: true, opacity: 0.2, depthWrite: false, blending: THREE.AdditiveBlending });
+    glowMaterials.push(spMat);
+    const sp = new THREE.Sprite(spMat);
     sp.position.set(x, y, z); sp.scale.set(scale, scale, 1);
     parent.add(sp); glowSprites.push(sp);
   }
@@ -98,7 +100,7 @@ export function createIslandScene({ state, switchScene, showDialog, openShop, sh
   caveGroup.add(caveRock, caveMouth, caveArch, caveBeacon, caveSignPost, caveSignBoard, caveSignGlow);
   caveGroup.position.set(CAVE_DOOR_POS.x, 0.12, CAVE_DOOR_POS.z); scene.add(caveGroup);
 
-  // 空島雲端傳送門（主島北側高空光圈，切換到 scene-sky.js）
+  // 空島雲端傳送門（保留作快速捷徑，高空飛行由 world-layers.js 自動接手）
   const SKY_PORTAL_POS = { x: 0, z: -15.5 };
   const skyPortalGroup = new THREE.Group();
   const skyRing = new THREE.Mesh(
@@ -115,6 +117,20 @@ export function createIslandScene({ state, switchScene, showDialog, openShop, sh
   skyPortalGroup.add(skyRing, skyPillar);
   skyPortalGroup.position.set(SKY_PORTAL_POS.x, 0.14, SKY_PORTAL_POS.z);
   scene.add(skyPortalGroup);
+
+  // 高空雲層過渡帶（視覺上讓飛升到空島層更自然）
+  const cloudBandGroup = new THREE.Group();
+  const cloudMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.95, transparent: true, opacity: 0.72 });
+  const cloudGeo = new THREE.DodecahedronGeometry(3.2, 1);
+  for (let i = 0; i < 14; i++) {
+    const angle = (i / 14) * Math.PI * 2;
+    const radius = 16 + (i % 3) * 14;
+    const cloud = new THREE.Mesh(cloudGeo, cloudMat);
+    cloud.scale.set(1.5, 0.48, 1.1);
+    cloud.position.set(Math.cos(angle) * radius, 22 + (i % 4) * 2.5, Math.sin(angle) * radius);
+    cloudBandGroup.add(cloud);
+  }
+  scene.add(cloudBandGroup);
 
   // 鈴鈴小舖帳篷
   const shopTent = new THREE.Mesh(new THREE.ConeGeometry(2.8, 2.6, 4), mat(0xf4a261));
@@ -226,9 +242,6 @@ export function createIslandScene({ state, switchScene, showDialog, openShop, sh
     return m;
   });
 
-  let wishLife = 0;
-
-
   // 釣魚浮標
   const bobber = new THREE.Mesh(new THREE.SphereGeometry(0.22, 8, 8), mat(0xe63946));
   bobber.visible = false; scene.add(bobber);
@@ -257,7 +270,9 @@ export function createIslandScene({ state, switchScene, showDialog, openShop, sh
     scene.background.setHex(pr.sky); scene.fog.color.setHex(pr.fog);
     sunLight.color.setHex(pr.sun); sunLight.intensity = pr.sunInt;
     ambLight.color.setHex(pr.amb); ambLight.intensity = pr.ambInt;
-    glowMaterials.forEach(m => { m.emissiveIntensity = pr.glow; });
+    glowMaterials.forEach(m => {
+      if ('emissiveIntensity' in m) m.emissiveIntensity = pr.glow;
+    });
     glowSprites.forEach(sp => { sp.material.opacity = Math.min(0.82, pr.glow * 0.45); });
     updateUI();
   }
@@ -292,7 +307,7 @@ export function createIslandScene({ state, switchScene, showDialog, openShop, sh
     if (fishPhase !== 'idle') return { kind: 'fish', label: fishPhase === 'bite' ? '立刻收竿！' : '收起釣竿' };
     if (Math.hypot(px - HOUSE_DOOR_POS.x, pz - HOUSE_DOOR_POS.z) < 2.2) return { kind: 'enterHouse', label: '🚪 進入小屋' };
     if (Math.hypot(px - CAVE_DOOR_POS.x, pz - (CAVE_DOOR_POS.z + 2.45)) < 2.9) return { kind: 'enterCave', label: '⛏️ 進入地下洞穴（金拱門）' };
-    if (Math.hypot(px - SKY_PORTAL_POS.x, pz - SKY_PORTAL_POS.z) < 2.8) return { kind: 'enterSky', label: '☁️ 搭乘光圈前往空島' };
+    if (Math.hypot(px - SKY_PORTAL_POS.x, pz - SKY_PORTAL_POS.z) < 2.8) return { kind: 'enterSky', label: '☁️ 快速前往空島（也可直接飛高）' };
     if (Math.hypot(px - PIER_FISH_POS.x, pz - PIER_FISH_POS.z) < 2.4) return { kind: 'fish', label: '🎣 在碼頭釣魚' };
 
     for (const n of npcs) if (Math.hypot(px - n.x, pz - n.z) < 2.4) return { kind: 'npc', data: n, label: `與 ${n.name} 對話` };
@@ -310,7 +325,7 @@ export function createIslandScene({ state, switchScene, showDialog, openShop, sh
   function interact(target, player) {
     if (target.kind === 'enterHouse') return switchScene('house', new THREE.Vector3(0, 0.16, 2.8), '進入溫馨小屋...');
     if (target.kind === 'enterCave') return switchScene('cave', new THREE.Vector3(0, 0.16, 5.2), '潛入地下洞穴...');
-    if (target.kind === 'enterSky') return switchScene('sky', new THREE.Vector3(0, 0.16, 9.2), '飛向雲端空島...');
+    if (target.kind === 'enterSky') return switchScene('sky', new THREE.Vector3(0, 33, 9.2), '飛向雲端空島...', { preserveFlight: true, fastFade: true });
     if (target.kind === 'fish') return startOrReelFishing(player);
     if (target.kind === 'wish') {
       wishActive = false; wishStarMesh.visible = false; wishTimer = 12;
@@ -359,116 +374,160 @@ export function createIslandScene({ state, switchScene, showDialog, openShop, sh
       }
       if (n.id === 'bunny' && !state.questBunnyDone && state.stars >= 1) {
         state.stars -= 1; state.bells += 50; state.questBunnyDone = true; sfx.cash(); saveState(); updateUI();
-        return showDialog(n.name, '星星碎片好美！送你 50 鈴錢！');
+        return showDialog(n.name, '星星碎片好美！送你 50 鈴錢當謝禮！');
       }
-      showDialog(n.name, `${n.name} 開心地向你揮手：今天島上天氣真好！`);
+      const lines = {
+        duck: '嘎嘎！飛到 30 公尺以上就能穿過雲層去空島，往海邊走也能遇到新區域喔！',
+        bunny: '露露今天也在收集星星，記得帶上 ⛏️ 十字鎬去敲石頭！',
+        penguin: '企鵝在碼頭看海，下雨天更容易釣到特別的魚。',
+        dino: '咚咚喜歡冒險，往地下走或飛高空都別忘了看高度！'
+      };
+      showDialog(n.name, lines[n.id] || '你好呀！');
     }
+  }
+
+  let borderHintCooldown = 0;
+  function onHorizontalBorderCross(dir, player) {
+    if (borderHintCooldown > 0) return;
+    borderHintCooldown = 4.0;
+    const angle = Math.atan2(dir.z, dir.x);
+    const label = Math.abs(Math.cos(angle)) > Math.abs(Math.sin(angle))
+      ? (dir.x > 0 ? '東側海域' : '西側海域')
+      : (dir.z > 0 ? '南側海域' : '北側海域');
+    showToast(`🌊 已抵達${label}邊界（預留水平跨區切換）`);
+  }
+
+  function update(dt, elapsed, player) {
+    if (borderHintCooldown > 0) borderHintCooldown = Math.max(0, borderHintCooldown - dt);
+
+    // 高度過渡霧氣與雲層感（y 越接近 30 越濃，銜接空島層）
+    const pr = TIME_PRESETS[state.timeMode % 3];
+    const altRatio = THREE.MathUtils.clamp((player.position.y - 12) / 18, 0, 1);
+    const targetFogColor = new THREE.Color(pr.fog).lerp(new THREE.Color(0xeaf7ff), altRatio * 0.72);
+    scene.fog.color.copy(targetFogColor);
+    scene.fog.near = THREE.MathUtils.lerp(36, 14, altRatio);
+    scene.fog.far = THREE.MathUtils.lerp(110, 62, altRatio);
+    cloudBandGroup.rotation.y = elapsed * 0.03;
+
+    // 傳送門光環微動
+    skyRing.rotation.z = elapsed * 0.9;
+    skyPillar.material.opacity = 0.16 + Math.sin(elapsed * 2.4) * 0.06;
+
+    // 海浪泡沫動畫
+    foamRing.scale.setScalar(1 + Math.sin(elapsed * 1.8) * 0.025);
+    foamRingOuter.scale.setScalar(1 + Math.cos(elapsed * 1.4) * 0.03);
+    rollingWave.scale.setScalar(1 + ((elapsed * 0.15) % 1) * 0.08);
+    rollingWaveMat.opacity = Math.max(0, 0.45 - ((elapsed * 0.15) % 1) * 0.45);
+
+    // 煙囪煙霧
+    smokePool.forEach((m) => {
+      m.userData.age += dt;
+      if (m.userData.age >= m.userData.life) m.userData.age = 0;
+      const t = m.userData.age / m.userData.life;
+      m.position.set(1.5 + Math.sin(elapsed * 1.5 + t * 5) * 0.45, 5.15 + t * 3.6, -0.6 - t * 0.8);
+      m.scale.setScalar(0.6 + t * 1.8);
+      m.material.opacity = (1 - t) * 0.5;
+    });
+
+    // NPC 漫步
+    npcs.forEach((n) => {
+      n.phase += dt * 4;
+      if (n.canWander) {
+        n.waitTimer -= dt;
+        if (n.waitTimer <= 0) {
+          const ang = Math.random() * Math.PI * 2;
+          const dist = Math.random() * n.wanderR;
+          n.targetX = THREE.MathUtils.clamp(n.homeX + Math.cos(ang) * dist, -ISLAND_RADIUS + 4, ISLAND_RADIUS - 4);
+          n.targetZ = THREE.MathUtils.clamp(n.homeZ + Math.sin(ang) * dist, -ISLAND_RADIUS + 4, ISLAND_RADIUS - 4);
+          n.waitTimer = 2.0 + Math.random() * 3.5;
+        }
+        const dx = n.targetX - n.x, dz = n.targetZ - n.z, d = Math.hypot(dx, dz);
+        if (d > 0.25) {
+          const sp = Math.min(d, 1.8 * dt);
+          n.x += (dx / d) * sp; n.z += (dz / d) * sp;
+          n.group.rotation.y = Math.atan2(dx, dz);
+        }
+      }
+      n.group.position.set(n.x, 0.12 + Math.abs(Math.sin(n.phase)) * 0.08, n.z);
+      n.shadow.position.set(n.x, 0.14, n.z);
+    });
+
+    // 蝴蝶飛行
+    bugNodes.forEach((b) => {
+      if (b.cooldown > 0) { b.cooldown -= dt; if (b.cooldown <= 0) b.group.visible = true; return; }
+      b.phase += dt * 2.2;
+      b.x = b.homeX + Math.cos(b.phase) * 2.1;
+      b.z = b.homeZ + Math.sin(b.phase * 1.3) * 2.1;
+      b.group.position.set(b.x, 1.45 + Math.sin(b.phase * 2.4) * 0.35, b.z);
+      b.wL.rotation.y = Math.sin(elapsed * 22) * 0.9;
+      b.wR.rotation.y = -Math.sin(elapsed * 22) * 0.9;
+    });
+
+    // 樹木與資源重生
+    trees.forEach((t) => {
+      if (t.respawn > 0) { t.respawn -= dt; if (t.respawn <= 0) t.group.visible = true; }
+      if (t.cooldown > 0) { t.cooldown -= dt; if (t.cooldown <= 0) t.fruitMeshes.forEach(m => (m.visible = true)); }
+      if (t.shakeT > 0) { t.shakeT -= dt; t.group.rotation.z = Math.sin(elapsed * 45) * 0.08; } else t.group.rotation.z = 0;
+    });
+    woodNodes.forEach((w) => { if (w.cooldown > 0) { w.cooldown -= dt; if (w.cooldown <= 0) w.group.visible = true; } });
+    rockNodes.forEach((r) => {
+      if (r.cooldown > 0) { r.cooldown -= dt; if (r.cooldown <= 0) r.group.visible = true; }
+      if (r.shakeT > 0) { r.shakeT -= dt; r.group.position.x = r.x + Math.sin(elapsed * 50) * 0.07; } else r.group.position.x = r.x;
+    });
+    pickups.forEach((p) => {
+      if (p.collected) { p.respawn -= dt; if (p.respawn <= 0) { p.collected = false; p.mesh.visible = true; } }
+      else if (p.type === 'star') p.mesh.rotation.y = elapsed * 1.8;
+    });
+
+    // 夜間流星許願
+    if (state.timeMode === 2 && !wishActive) {
+      wishTimer -= dt;
+      if (wishTimer <= 0) { wishActive = true; wishStarMesh.visible = true; wishStarMesh.position.set(0, 5.2, -10); }
+    }
+    if (wishActive) {
+      wishStarMesh.rotation.y = elapsed * 3;
+      wishStarMesh.position.y = 4.6 + Math.sin(elapsed * 4) * 0.6;
+    }
+
+    // 釣魚計時
+    if (fishPhase === 'waiting') {
+      fishTimer -= dt;
+      bobber.position.y = -0.35 + Math.sin(elapsed * 7) * 0.06;
+      if (fishTimer <= 0) {
+        fishPhase = 'bite';
+        const b = document.getElementById('fish-banner');
+        b.textContent = '❗ 魚兒上鉤了！快按互動收竿！'; b.classList.add('bite');
+        sfx.bite();
+      }
+    } else if (fishPhase === 'bite') {
+      bobber.position.y = -0.5 + Math.sin(elapsed * 26) * 0.14;
+    }
+  }
+
+  function dispose() {
+    scene.traverse((obj) => {
+      if (obj.geometry && typeof obj.geometry.dispose === 'function') obj.geometry.dispose();
+      if (obj.material) {
+        if (Array.isArray(obj.material)) obj.material.forEach((m) => m?.dispose?.());
+        else obj.material.dispose?.();
+      }
+    });
   }
 
   return {
     id: 'island',
     displayName: '🏝️ 主島',
-    boundsRadius: ISLAND_RADIUS - 1.2,
-    camOffset: new THREE.Vector3(0, 10.5, 13.5),
     scene,
+    floorY: 0.12,
+    camOffset: new THREE.Vector3(0, 10, 13),
+    boundsRadius: ISLAND_RADIUS,
     getNearestTarget,
     interact,
+    onHorizontalBorderCross,
     applyPalette,
     applyTimePreset,
     rebuildPlacedItems,
-    update(dt, elapsed, player) {
-      if (state.timeMode === 2 && !wishActive) {
-        wishTimer -= dt;
-        if (wishTimer <= 0) {
-          wishActive = true; wishLife = 7.5; wishStarMesh.visible = true;
-          wishStarMesh.position.set((Math.random() - 0.5) * 24, 11.0, -10);
-          showToast('🌠 天空出現流星了！快按「互動」許願！');
-        }
-      }
-      if (wishActive) {
-        wishLife -= dt;
-        wishStarMesh.position.x += 3.0 * dt;
-        wishStarMesh.position.y -= 0.65 * dt;
-        wishStarMesh.rotation.y += dt * 4.0;
-        if (wishLife <= 0 || state.timeMode !== 2) { wishActive = false; wishStarMesh.visible = false; wishTimer = 12; }
-      }
-
-      const wPhase = (elapsed * 1.6) % (Math.PI * 2);
-      const wRoll = Math.sin(wPhase);
-      foamRing.scale.setScalar(1 + Math.sin(elapsed * 2) * 0.018);
-      foamRingOuter.scale.setScalar(1 + Math.cos(elapsed * 1.7) * 0.025);
-      rollingWave.scale.set(0.992 + wRoll * 0.014, 0.992 + wRoll * 0.014, 0.75 + Math.max(0, wRoll) * 0.85);
-      rollingWave.position.y = -0.52 + Math.max(0, wRoll) * 0.24;
-      rollingWaveMat.opacity = 0.38 + Math.max(0, wRoll) * 0.45;
-      skyRing.rotation.z += dt * 0.85;
-      caveArch.material.emissiveIntensity = 0.65 + Math.sin(elapsed * 3.2) * 0.25;
-
-      smokePool.forEach(puff => {
-        puff.userData.age += dt;
-        if (puff.userData.age >= puff.userData.life) { puff.userData.age = 0; puff.position.set(1.5, 5.15, -0.6); }
-        const tNorm = puff.userData.age / puff.userData.life;
-        puff.position.y = 5.15 + tNorm * 2.4;
-        puff.position.x = 1.5 + Math.sin(tNorm * 4 + elapsed) * 0.35;
-        puff.scale.setScalar(0.55 + tNorm * 1.15);
-        puff.material.opacity = (1 - tNorm) * 0.6;
-      });
-
-      if (fishPhase === 'waiting') {
-        fishTimer -= dt;
-        bobber.position.y = -0.35 + Math.sin(elapsed * 5) * 0.08;
-        if (fishTimer <= 0) {
-          fishPhase = 'bite'; fishTimer = 2.0;
-          const b = document.getElementById('fish-banner');
-          b.textContent = '❗ 上鉤了！快按互動收竿！'; b.classList.add('bite'); sfx.splash();
-        }
-      } else if (fishPhase === 'bite') {
-        fishTimer -= dt;
-        if (fishTimer <= 0) {
-          fishPhase = 'idle'; bobber.visible = false;
-          document.getElementById('fish-banner').style.display = 'none';
-          showToast('魚兒溜走了...');
-        }
-      }
-
-      trees.forEach(t => {
-        if (t.respawn > 0) { t.respawn -= dt; if (t.respawn <= 0) { t.group.visible = true; t.cooldown = 0; t.fruitMeshes.forEach(m => (m.visible = true)); } }
-        if (t.cooldown > 0) { t.cooldown -= dt; if (t.cooldown <= 0) t.fruitMeshes.forEach(m => (m.visible = true)); }
-        if (t.shakeT > 0) { t.shakeT -= dt; t.group.rotation.z = Math.sin(elapsed * 45) * 0.08; } else t.group.rotation.z = 0;
-      });
-      woodNodes.forEach(w => { if (w.cooldown > 0) { w.cooldown -= dt; if (w.cooldown <= 0) w.group.visible = true; } });
-      rockNodes.forEach(r => { if (r.cooldown > 0) { r.cooldown -= dt; if (r.cooldown <= 0) r.group.visible = true; } });
-      bugNodes.forEach(b => {
-        if (b.cooldown > 0) { b.cooldown -= dt; if (b.cooldown <= 0) b.group.visible = true; }
-        b.group.position.y = 1.5 + Math.sin(elapsed * 3 + b.phase) * 0.25;
-        b.wL.rotation.y = Math.sin(elapsed * 18 + b.phase) * 0.6;
-        b.wR.rotation.y = -Math.sin(elapsed * 18 + b.phase) * 0.6;
-      });
-      pickups.forEach(p => { if (p.collected) { p.respawn -= dt; if (p.respawn <= 0) { p.collected = false; p.mesh.visible = true; } } p.mesh.rotation.y += dt * 1.4; });
-      const talkingNow = document.getElementById('dialog-box')?.classList.contains('show');
-      const talkingName = document.getElementById('dialog-name')?.textContent;
-      npcs.forEach(n => {
-        if (talkingNow && talkingName === n.name) {
-          const ang = Math.atan2(player.position.x - n.x, player.position.z - n.z);
-          n.group.rotation.y += Math.sin(ang - n.group.rotation.y) * Math.min(1, 10 * dt);
-          return;
-        }
-        if (!n.canWander) return;
-        n.waitTimer -= dt;
-        if (n.waitTimer <= 0) {
-          const ang = Math.random() * Math.PI * 2;
-          const r = Math.random() * n.wanderR;
-          n.targetX = THREE.MathUtils.clamp(n.homeX + Math.cos(ang) * r, -30, 30);
-          n.targetZ = THREE.MathUtils.clamp(n.homeZ + Math.sin(ang) * r, -30, 30);
-          n.waitTimer = 2 + Math.random() * 3;
-        }
-        const dx = n.targetX - n.x, dz = n.targetZ - n.z, d = Math.hypot(dx, dz);
-        if (d > 0.3) {
-          n.x += (dx / d) * 1.2 * dt; n.z += (dz / d) * 1.2 * dt;
-          n.group.position.x = n.x; n.group.position.z = n.z;
-          n.shadow.position.x = n.x; n.shadow.position.z = n.z;
-          n.group.rotation.y = Math.atan2(dx, dz);
-        }
-      });
-    }
+    update,
+    dispose
   };
 }

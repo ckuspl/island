@@ -98,9 +98,32 @@ export function createSkyScene({ state, switchScene, showToast, updateUI, saveSt
   }
   rebuildPlacedItems();
 
+  let borderHintCooldown = 0;
+
+  function onHorizontalBorderCross(dir) {
+    if (borderHintCooldown > 0) return;
+    borderHintCooldown = 4.0;
+    const angle = Math.atan2(dir.z, dir.x);
+    const label = Math.abs(Math.cos(angle)) > Math.abs(Math.sin(angle))
+      ? (dir.x > 0 ? '東側雲海' : '西側雲海')
+      : (dir.z > 0 ? '南側雲海' : '北側雲海');
+    showToast(`☁️ 已抵達${label}邊界（預留水平跨島切換）`);
+  }
+
+  function dispose() {
+    scene.traverse((obj) => {
+      if (obj.geometry && typeof obj.geometry.dispose === 'function') obj.geometry.dispose();
+      if (obj.material) {
+        if (Array.isArray(obj.material)) obj.material.forEach((m) => m?.dispose?.());
+        else obj.material.dispose?.();
+      }
+    });
+  }
+
   return {
     id: 'sky',
     displayName: '☁️ 空島',
+    floorY: 0.05,
     boundsRadius: SKY_ISLAND_RADIUS - 1.4,
     camOffset: new THREE.Vector3(0, 11.0, 14.0),
     scene,
@@ -133,7 +156,9 @@ export function createSkyScene({ state, switchScene, showToast, updateUI, saveSt
         showToast('✨ 收集空島星辰！+2 星星、+35 鈴錢');
       }
     },
-    update(dt, elapsed) {
+    onHorizontalBorderCross,
+    update(dt, elapsed, player) {
+      if (borderHintCooldown > 0) borderHintCooldown = Math.max(0, borderHintCooldown - dt);
       ring.rotation.z += dt * 0.9;
       clouds.forEach((c, i) => {
         c.position.x += (0.4 + i * 0.08) * dt;
@@ -147,6 +172,12 @@ export function createSkyScene({ state, switchScene, showToast, updateUI, saveSt
         s.core.rotation.y += dt * 1.8;
         s.core.position.y = 1.1 + Math.sin(elapsed * 2.6 + s.phase) * 0.22;
       });
-    }
+
+      // 飛行模式下若刻意壓低高度穿過雲層，由 world-layers.js 接手降回主島
+      if (player && player.position.y < 14 && typeof switchScene === 'function') {
+        // 交由 main.js 的 resolveVerticalLayerTransition 處理防抖動與淡出
+      }
+    },
+    dispose
   };
 }
